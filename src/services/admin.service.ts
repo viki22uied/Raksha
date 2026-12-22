@@ -10,9 +10,9 @@ import { GeoFence } from '../models/GeoFence';
 import { analyticsService } from './analytics.service';
 import { alertService } from './alert.service';
 import { websocketService } from './websocket.service';
-import { ROLES, WS_EVENTS, AdminActionType, ALERT_STATUS, SOS_STATUS } from '../utils/constants';
+import { authService, RegisterInput } from './auth.service';
+import { ADMIN_ACTION_TYPE, ROLES, WS_EVENTS, AdminActionType, ALERT_STATUS } from '../utils/constants';
 import { AppError } from '../middlewares/error.middleware';
-import { logger } from '../utils/logger';
 
 class AdminService {
   async getDashboard(): Promise<Record<string, any>> {
@@ -32,6 +32,7 @@ class AdminService {
       id: t.userId,
       profile: { nationality: t.nationality, bloodGroup: t.bloodGroup },
       location: t.lastKnownLocation,
+      zoneId: t.currentZoneId,
       isOnline: t.isOnline,
       deviceInfo: t.deviceInfo,
     }));
@@ -92,15 +93,21 @@ class AdminService {
     }
   }
 
+  async createUser(input: RegisterInput, adminId: string): Promise<any> {
+    const user = await authService.createUser(input);
+    await this.logAction(adminId, ADMIN_ACTION_TYPE.USER_CREATE, `Created ${user.role} ${user.email}`, user._id.toString(), 'User');
+    return user;
+  }
+
   async assignResponder(alertId: string, responderId: string, adminId: string, eta?: number): Promise<any> {
     const alert = await alertService.assign(alertId, responderId, eta);
-    await this.logAction(adminId, 'responder_assign' as AdminActionType, `Assigned responder ${responderId} to alert ${alertId}`, alertId, 'Alert', { responderId, eta });
+    await this.logAction(adminId, ADMIN_ACTION_TYPE.RESPONDER_ASSIGN, `Assigned responder ${responderId} to alert ${alertId}`, alertId, 'Alert', { responderId, eta });
     return alert;
   }
 
   async recomputeAnalytics(adminId: string): Promise<any> {
     const snapshot = await analyticsService.createDailySnapshot();
-    await this.logAction(adminId, 'analytics_recompute' as AdminActionType, 'Recomputed daily analytics snapshot');
+    await this.logAction(adminId, ADMIN_ACTION_TYPE.ANALYTICS_RECOMPUTE, 'Recomputed daily analytics snapshot');
     websocketService.emitToAdmin(WS_EVENTS.ANALYTICS_UPDATED, { snapshot, timestamp: new Date() });
     return snapshot;
   }

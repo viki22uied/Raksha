@@ -1,6 +1,8 @@
 import { Server as HTTPServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from './env';
+import { authenticate } from '../middlewares/auth.middleware';
+import { ROLES } from '../utils/constants';
 import { logger } from '../utils/logger';
 
 let io: SocketIOServer | null = null;
@@ -15,23 +17,24 @@ export const initWebSocket = (httpServer: HTTPServer): SocketIOServer => {
     pingInterval: 25000,
   });
 
+  // Clients send their JWT: io(url, { auth: { token } })
+  io.use(async (socket, next) => {
+    try {
+      const user = await authenticate(socket.handshake.auth?.token);
+      if (!user) return next(new Error('Unauthorized'));
+      socket.data.user = user;
+      next();
+    } catch {
+      next(new Error('Unauthorized'));
+    }
+  });
+
   io.on('connection', (socket) => {
-    logger.info(`WebSocket client connected: ${socket.id}`);
+    const { userId, role } = socket.data.user;
 
-    socket.on('join:admin', () => {
-      socket.join('admin');
-      logger.debug(`Socket ${socket.id} joined admin room`);
-    });
-
-    socket.on('join:responder', (responderId: string) => {
-      socket.join(`responder:${responderId}`);
-      logger.debug(`Socket ${socket.id} joined responder room: ${responderId}`);
-    });
-
-    socket.on('join:tourist', (touristId: string) => {
-      socket.join(`tourist:${touristId}`);
-      logger.debug(`Socket ${socket.id} joined tourist room: ${touristId}`);
-    });
+    // The role decides the room, so nobody can listen to someone else's data.
+    socket.join(role === ROLES.ADMIN ? 'admin' : `${role}:${userId}`);
+    logger.info(`WebSocket client connected: ${socket.id} (${role})`);
 
     socket.on('disconnect', (reason) => {
       logger.info(`WebSocket client disconnected: ${socket.id}, reason: ${reason}`);

@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { adminService } from '../services/admin.service';
+import { ADMIN_ACTION_TYPE } from '../utils/constants';
+import { toCsv } from '../utils/csv';
 
 export const getDashboard = asyncHandler(async (_req: Request, res: Response) => {
   const data = await adminService.getDashboard();
@@ -28,13 +30,11 @@ export const exportData = asyncHandler(async (req: Request, res: Response) => {
   const type = (req.query.type as string) || 'tourists';
   const format = (req.query.format as string) || 'json';
   const data = await adminService.exportData(type);
+  await adminService.logAction(req.user!.userId, ADMIN_ACTION_TYPE.EXPORT_DATA, `Exported ${type} as ${format}`, undefined, undefined, undefined, req);
   if (format === 'csv') {
-    if (data.length === 0) { res.status(200).send(''); return; }
-    const headers = Object.keys(data[0] as any).join(',');
-    const rows = data.map((r: any) => Object.values(r).map((v) => JSON.stringify(v ?? '')).join(','));
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename=${type}_export.csv`);
-    res.send([headers, ...rows].join('\n'));
+    res.send(toCsv(data));
     return;
   }
   res.json({ success: true, message: `${type} data exported`, data });
@@ -49,4 +49,9 @@ export const assignResponder = asyncHandler(async (req: Request, res: Response) 
 export const recomputeAnalytics = asyncHandler(async (req: Request, res: Response) => {
   const snapshot = await adminService.recomputeAnalytics(req.user!.userId);
   res.json({ success: true, message: 'Analytics recomputed', data: snapshot });
+});
+
+export const createUser = asyncHandler(async (req: Request, res: Response) => {
+  const user = await adminService.createUser(req.body, req.user!.userId);
+  res.status(201).json({ success: true, message: 'User created', data: user });
 });

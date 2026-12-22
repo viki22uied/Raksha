@@ -17,6 +17,13 @@ declare global {
   }
 }
 
+/** The active user behind a token, or null. Throws when the token is not valid. */
+export const authenticate = async (token: string): Promise<AuthPayload | null> => {
+  const decoded = jwt.verify(token, env.JWT_SECRET) as AuthPayload;
+  const user = await User.findById(decoded.userId).select('_id role isActive');
+  return user?.isActive ? { userId: user._id.toString(), role: user.role } : null;
+};
+
 export const authMiddleware = async (
   req: Request,
   res: Response,
@@ -34,10 +41,8 @@ export const authMiddleware = async (
     }
 
     const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, env.JWT_SECRET) as AuthPayload;
-
-    const user = await User.findById(decoded.userId).select('_id role isActive');
-    if (!user || !user.isActive) {
+    const user = await authenticate(token);
+    if (!user) {
       res.status(401).json({
         success: false,
         message: 'Invalid token or user is inactive.',
@@ -45,10 +50,7 @@ export const authMiddleware = async (
       return;
     }
 
-    req.user = {
-      userId: user._id.toString(),
-      role: user.role,
-    };
+    req.user = user;
 
     next();
   } catch (error: any) {
@@ -68,7 +70,7 @@ export const authMiddleware = async (
       return;
     }
 
-    logger.error('Auth middleware error', error);
+    logger.error(error, 'Auth middleware error');
     res.status(500).json({
       success: false,
       message: 'Authentication error.',

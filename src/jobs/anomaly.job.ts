@@ -1,40 +1,31 @@
 import cron from 'node-cron';
-import { LocationPing } from '../models/LocationPing';
-import { Anomaly } from '../models/Anomaly';
 import { TouristProfile } from '../models/TouristProfile';
+import { locationService } from '../services/location.service';
 import { logger } from '../utils/logger';
+
+/** Check every online tourist again, in case a check after a ping failed. */
+export async function sweepOnlineTourists(): Promise<number> {
+  const online = await TouristProfile.find({ isOnline: true }).select('userId').lean();
+  let found = 0;
+  for (const { userId } of online) {
+    try {
+      if (await locationService.runAnomalyDetection(userId.toString())) found++;
+    } catch (error) {
+      logger.error(error, `Anomaly check failed for tourist ${userId}`);
+    }
+  }
+  logger.info(`Anomaly sweep: checked ${online.length} tourists, found ${found}`);
+  return found;
+}
 
 /**
  * Start anomaly detection batch jobs.
  */
 export function startAnomalyJobs(): void {
-  // Run anomaly detection sweep every 15 minutes
+  // Every 15 minutes
   cron.schedule('*/15 * * * *', async () => {
     try {
-      logger.info('Running anomaly detection sweep...');
-      
-      // Get all online tourists
-      const activeTourists = await TouristProfile.find({ isOnline: true }).select('userId').lean();
-      
-      logger.info(`Anomaly sweep: checking ${activeTourists.length} active tourists`);
-
-      for (const tourist of activeTourists) {
-        try {
-          const recentPings = await LocationPing.find({ touristId: tourist.userId })
-            .sort({ timestamp: -1 })
-            .limit(20)
-            .lean();
-
-          if (recentPings.length < 5) continue;
-
-          // Anomaly detection is triggered via location.service on ping ingestion
-          // This batch job handles edge cases where detection was missed
-        } catch (error) {
-          logger.error(error, `Anomaly check failed for tourist ${tourist.userId}`);
-        }
-      }
-
-      logger.info('Anomaly detection sweep completed');
+      await sweepOnlineTourists();
     } catch (error) {
       logger.error(error, 'Anomaly detection sweep failed');
     }

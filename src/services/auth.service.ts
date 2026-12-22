@@ -4,7 +4,7 @@ import { env } from '../config/env';
 import { User, IUser } from '../models/User';
 import { TouristProfile } from '../models/TouristProfile';
 import { AppError } from '../middlewares/error.middleware';
-import { ROLES } from '../utils/constants';
+import { ROLES, Role } from '../utils/constants';
 import { logger } from '../utils/logger';
 
 export interface RegisterInput {
@@ -12,7 +12,7 @@ export interface RegisterInput {
   password: string;
   name: string;
   phone?: string;
-  role?: string;
+  role?: Role;
   nationality?: string;
 }
 
@@ -28,9 +28,17 @@ export interface AuthResult {
 
 class AuthService {
   /**
-   * Register a new user and optionally create a tourist profile.
+   * Public sign-up. It always makes a tourist.
    */
   async register(input: RegisterInput): Promise<AuthResult> {
+    const user = await this.createUser({ ...input, role: ROLES.TOURIST });
+    return { user: user.toJSON() as unknown as IUser, token: this.generateToken(user) };
+  }
+
+  /**
+   * Create a user, and a profile when they are a tourist.
+   */
+  async createUser(input: RegisterInput): Promise<IUser> {
     const existingUser = await User.findOne({ email: input.email });
     if (existingUser) {
       throw new AppError('Email already registered', 409);
@@ -54,13 +62,8 @@ class AuthService {
       });
     }
 
-    const token = this.generateToken(user);
-
-    // Remove password from response
-    const userObj = user.toJSON();
-
-    logger.info(`User registered: ${user.email} (${user.role})`);
-    return { user: userObj as unknown as IUser, token };
+    logger.info(`User registered: ${user._id} (${user.role})`);
+    return user;
   }
 
   /**
@@ -88,7 +91,7 @@ class AuthService {
     const token = this.generateToken(user);
     const userObj = user.toJSON();
 
-    logger.info(`User logged in: ${user.email}`);
+    logger.info(`User logged in: ${user._id}`);
     return { user: userObj as unknown as IUser, token };
   }
 
@@ -112,17 +115,6 @@ class AuthService {
       env.JWT_SECRET as string,
       { expiresIn: env.JWT_EXPIRES_IN as any }
     );
-  }
-
-  /**
-   * Verify JWT token.
-   */
-  verifyToken(token: string): { userId: string; role: string } {
-    try {
-      return jwt.verify(token, env.JWT_SECRET as string) as { userId: string; role: string };
-    } catch {
-      throw new AppError('Invalid or expired token', 401);
-    }
   }
 }
 

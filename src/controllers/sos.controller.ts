@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sosService } from '../services/sos.service';
+import { ROLES } from '../utils/constants';
 
 export const trigger = asyncHandler(async (req: Request, res: Response) => {
   const touristId = req.user!.userId;
@@ -13,7 +14,8 @@ export const getEvents = asyncHandler(async (req: Request, res: Response) => {
   const result = await sosService.getEvents(
     {
       status: status as string,
-      touristId: touristId as string,
+      // Tourists only see their own events.
+      touristId: req.user!.role === ROLES.TOURIST ? req.user!.userId : (touristId as string),
       startDate: startDate ? new Date(startDate as string) : undefined,
       endDate: endDate ? new Date(endDate as string) : undefined,
     },

@@ -3,7 +3,8 @@ import { GeoFence, IGeoFence } from '../models/GeoFence';
 import { isPointInPolygon, distanceToPolygonEdge, Coordinate } from '../utils/geo';
 import { alertService } from './alert.service';
 import { websocketService } from './websocket.service';
-import { ALERT_TYPE, ALERT_SEVERITY, WS_EVENTS } from '../utils/constants';
+import { TouristProfile } from '../models/TouristProfile';
+import { ALERT_TYPE, ALERT_SEVERITY, RISK_LEVEL, WS_EVENTS } from '../utils/constants';
 import { AppError } from '../middlewares/error.middleware';
 import { logger } from '../utils/logger';
 
@@ -14,6 +15,9 @@ export interface ZoneCheckResult {
   isInside: boolean;
   distanceToEdge: number;
 }
+
+/** Higher number wins when zones overlap. */
+const RISK_ORDER: string[] = [RISK_LEVEL.SAFE, RISK_LEVEL.CAUTION, RISK_LEVEL.DANGER, RISK_LEVEL.RESTRICTED];
 
 class GeofenceService {
   /**
@@ -61,7 +65,7 @@ class GeofenceService {
     const geofence = await GeoFence.findByIdAndUpdate(
       id,
       { $set: data },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!geofence) {
@@ -84,30 +88,12 @@ class GeofenceService {
   }
 
   /**
-   * Check if a point is inside any active geofence.
+   * Get the active zone that contains a point. The riskiest one wins.
    */
   async checkPoint(lat: number, lng: number): Promise<ZoneCheckResult | null> {
-    const activeGeofences = await GeoFence.find({ isActive: true }).lean();
-    const point: Coordinate = { lat, lng };
-
-    for (const fence of activeGeofences) {
-      const polygon = fence.polygon.map((p) => ({ lat: p.lat, lng: p.lng }));
-      const isInside = isPointInPolygon(point, polygon);
-      const distanceToEdge = distanceToPolygonEdge(point, polygon);
-
-      if (isInside || distanceToEdge < 100) {
-        // Within zone or within 100m of boundary
-        return {
-          zoneId: fence._id as Types.ObjectId,
-          zoneName: fence.name,
-          riskLevel: fence.riskLevel,
-          isInside,
-          distanceToEdge,
-        };
-      }
-    }
-
-    return null;
+    const inside = (await this.checkAllZones(lat, lng)).filter((zone) => zone.isInside);
+    inside.sort((a, b) => RISK_ORDER.indexOf(b.riskLevel) - RISK_ORDER.indexOf(a.riskLevel));
+    return inside[0] ?? null;
   }
 
   /**
@@ -136,62 +122,72 @@ class GeofenceService {
   }
 
   /**
-   * Handle a geofence breach.
+   * Save the zone a tourist is in now, and raise an alert when they left a
+   * safe zone or entered a risky one.
    */
-  async handleBreach(
+  async trackZone(touristId: string, lat: number, lng: number, zone: ZoneCheckResult | null): Promise<void> {
+    const before = await TouristProfile.findOneAndUpdate(
+      { userId: touristId },
+      { $set: { currentZoneId: zone?.zoneId ?? null } }
+    ).lean();
+    const previousId = before?.currentZoneId?.toString();
+    if (!before || previousId === zone?.zoneId.toString()) return;
+
+    if (zone && zone.riskLevel !== RISK_LEVEL.SAFE) {
+      await this.reportBreach('entered', touristId, lat, lng, zone);
+    } else if (!zone && previousId) {
+      const left = await GeoFence.findById(previousId).lean();
+      if (left?.isActive && left.riskLevel === RISK_LEVEL.SAFE) {
+        await this.reportBreach('left', touristId, lat, lng, {
+          zoneId: left._id as Types.ObjectId,
+          zoneName: left.name,
+          riskLevel: left.riskLevel,
+          isInside: false,
+          distanceToEdge: distanceToPolygonEdge({ lat, lng }, left.polygon),
+        });
+      }
+    }
+  }
+
+  /**
+   * Create the alert and event for a crossed boundary.
+   */
+  private async reportBreach(
+    direction: 'entered' | 'left',
     touristId: string,
     lat: number,
     lng: number,
-    zoneInfo: ZoneCheckResult
+    zone: ZoneCheckResult
   ): Promise<void> {
     // Determine severity based on risk level
     let severity: any = ALERT_SEVERITY.LOW;
-    if (zoneInfo.riskLevel === 'danger') severity = ALERT_SEVERITY.HIGH;
-    else if (zoneInfo.riskLevel === 'restricted') severity = ALERT_SEVERITY.CRITICAL;
-    else if (zoneInfo.riskLevel === 'caution') severity = ALERT_SEVERITY.MEDIUM;
+    if (zone.riskLevel === RISK_LEVEL.DANGER) severity = ALERT_SEVERITY.HIGH;
+    else if (zone.riskLevel === RISK_LEVEL.RESTRICTED) severity = ALERT_SEVERITY.CRITICAL;
+    else if (zone.riskLevel === RISK_LEVEL.CAUTION) severity = ALERT_SEVERITY.MEDIUM;
 
-    // Create alert for geofence breach
     const alert = await alertService.create({
       type: ALERT_TYPE.GEOFENCE_BREACH,
       severity,
-      cause: `Tourist exited ${zoneInfo.zoneName} zone (${zoneInfo.riskLevel} area)`,
-      description: `Tourist left the ${zoneInfo.zoneName} geofence. Distance to boundary: ${Math.round(zoneInfo.distanceToEdge)}m`,
+      cause: `Tourist ${direction} ${zone.zoneName} (${zone.riskLevel} zone)`,
+      description: `Distance to boundary: ${Math.round(zone.distanceToEdge)}m`,
       touristId,
       location: { lat, lng },
-      geofenceId: zoneInfo.zoneId.toString(),
+      geofenceId: zone.zoneId.toString(),
     });
 
-    // Emit WebSocket breach event
     websocketService.emitToAdmin(WS_EVENTS.GEOFENCE_BREACH, {
       touristId,
-      zoneId: zoneInfo.zoneId,
-      zoneName: zoneInfo.zoneName,
-      riskLevel: zoneInfo.riskLevel,
+      direction,
+      zoneId: zone.zoneId,
+      zoneName: zone.zoneName,
+      riskLevel: zone.riskLevel,
       lat,
       lng,
       alertId: alert._id,
       timestamp: new Date(),
     });
 
-    logger.warn(`Geofence breach detected: tourist ${touristId} left ${zoneInfo.zoneName}`);
-  }
-
-  /**
-   * Update zone occupancy count.
-   */
-  async updateOccupancy(zoneId: string, delta: number): Promise<void> {
-    await GeoFence.findByIdAndUpdate(zoneId, {
-      $inc: { currentOccupancy: delta },
-    });
-  }
-
-  /**
-   * Get zone pressure (occupancy relative to capacity).
-   */
-  async getZonePressure(zoneId: string): Promise<number> {
-    const zone = await GeoFence.findById(zoneId);
-    if (!zone || !zone.maxCapacity) return 0;
-    return zone.currentOccupancy / zone.maxCapacity;
+    logger.warn(`Geofence breach: tourist ${touristId} ${direction} ${zone.zoneName}`);
   }
 }
 

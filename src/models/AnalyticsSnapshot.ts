@@ -43,12 +43,8 @@ export interface IAnalyticsSnapshot extends Document {
 
   // Location metrics
   totalLocationPings: number;
-  averageSpeed: number;
-  coverageArea: number;
 
   // System metrics
-  uptime: number;
-  apiResponseTimeMs: number;
 
   createdAt: Date;
 }
@@ -95,10 +91,6 @@ const AnalyticsSnapshotSchema = new Schema<IAnalyticsSnapshot>(
     falseAlarmRate: { type: Number, default: 0 },
     zoneMetrics: { type: [ZoneMetricsSchema], default: [] },
     totalLocationPings: { type: Number, default: 0 },
-    averageSpeed: { type: Number, default: 0 },
-    coverageArea: { type: Number, default: 0 },
-    uptime: { type: Number, default: 100 },
-    apiResponseTimeMs: { type: Number, default: 0 },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },

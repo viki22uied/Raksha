@@ -1,28 +1,34 @@
 import cron from 'node-cron';
 import { analyticsService } from '../services/analytics.service';
+import { websocketService } from '../services/websocket.service';
+import { WS_EVENTS } from '../utils/constants';
 import { logger } from '../utils/logger';
+
+/** Save the numbers for the day that just ended. */
+export async function snapshotYesterday(): Promise<void> {
+  const snapshot = await analyticsService.createDailySnapshot(new Date(Date.now() - 24 * 60 * 60 * 1000));
+  websocketService.emitToAdmin(WS_EVENTS.ANALYTICS_UPDATED, { snapshot, timestamp: new Date() });
+}
 
 /**
  * Start all scheduled analytics jobs.
  */
-export function startScheduledJobs(): void {
-  // Daily analytics snapshot at midnight
-  cron.schedule('0 0 * * *', async () => {
+export function startAnalyticsJobs(): void {
+  // Daily snapshot just after midnight UTC
+  cron.schedule('5 0 * * *', async () => {
     try {
-      logger.info('Running daily analytics snapshot job...');
-      await analyticsService.createDailySnapshot();
+      await snapshotYesterday();
       logger.info('Daily analytics snapshot completed');
     } catch (error) {
       logger.error(error, 'Daily analytics snapshot job failed');
     }
-  });
+  }, { timezone: 'Etc/UTC' });
 
-  // Hourly realtime metrics refresh
+  // Send fresh numbers to admins every hour
   cron.schedule('0 * * * *', async () => {
     try {
-      logger.info('Running hourly metrics computation...');
       const metrics = await analyticsService.computeRealtime();
-      logger.debug(metrics, 'Hourly metrics computed');
+      websocketService.emitToAdmin(WS_EVENTS.ANALYTICS_UPDATED, { metrics, timestamp: new Date() });
     } catch (error) {
       logger.error(error, 'Hourly metrics computation failed');
     }

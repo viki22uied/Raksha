@@ -44,7 +44,17 @@ export const schemas = {
     password: Joi.string().min(8).max(128).required(),
     name: Joi.string().min(2).max(100).required(),
     phone: Joi.string().pattern(/^\+?[1-9]\d{1,14}$/).optional(),
-    role: Joi.string().valid('tourist', 'admin', 'responder').default('tourist'),
+    nationality: Joi.string().min(2).max(50).optional(),
+    // Admins make the other accounts.
+    role: Joi.string().valid('tourist').default('tourist'),
+  }),
+
+  createUser: Joi.object({
+    email: Joi.string().email().required(),
+    password: Joi.string().min(8).max(128).required(),
+    name: Joi.string().min(2).max(100).required(),
+    phone: Joi.string().pattern(/^\+?[1-9]\d{1,14}$/).optional(),
+    role: Joi.string().valid('admin', 'responder').required(),
   }),
 
   login: Joi.object({
@@ -179,24 +189,43 @@ export const schemas = {
 
   // Alert
   assignAlert: Joi.object({
-    responderId: Joi.string().required(),
+    responderId: Joi.string().hex().length(24).required(),
     eta: Joi.number().min(0).optional(),
+  }),
+
+  updateEta: Joi.object({
+    eta: Joi.number().min(0).required(),
   }),
 
   resolveAlert: Joi.object({
     notes: Joi.string().max(1000).optional(),
+    falseAlarm: Joi.boolean().default(false),
   }),
 
   // Identity
   createIdentity: Joi.object({
-    touristId: Joi.string().required(),
-    documentType: Joi.string().valid('passport', 'national_id', 'driving_license', 'visa', 'other').required(),
+    touristId: Joi.string().hex().length(24).optional(),
+  }),
+
+  uploadDocument: Joi.object({
+    documentType: Joi.string().valid('passport', 'national_id', 'driving_license', 'visa', 'other').default('other'),
+  }),
+
+  verifyIdentity: Joi.object({
+    approved: Joi.boolean().required(),
+    documentId: Joi.string().hex().length(24).optional(),
+    rejectionReason: Joi.string().max(500).optional(),
+  }),
+
+  identityDocumentParams: Joi.object({
+    touristId: Joi.string().hex().length(24).required(),
+    documentId: Joi.string().hex().length(24).required(),
   }),
 
   // Admin
   assignResponder: Joi.object({
-    alertId: Joi.string().required(),
-    responderId: Joi.string().required(),
+    alertId: Joi.string().hex().length(24).required(),
+    responderId: Joi.string().hex().length(24).required(),
     eta: Joi.number().min(0).optional(),
   }),
 

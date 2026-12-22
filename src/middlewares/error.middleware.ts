@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { MulterError } from 'multer';
 import { logger } from '../utils/logger';
 
 export class AppError extends Error {
@@ -34,6 +35,19 @@ export const errorMiddleware = (
       message: err.message,
       statusCode,
     });
+  }
+
+  // Upload problems, such as a file that is too large
+  if (err instanceof MulterError) {
+    res.status(400).json({ success: false, message: err.message, data: null });
+    return;
+  }
+
+  // Bad JSON and other request errors from Express
+  const requestStatus = (err as any).status;
+  if (!isOperational && requestStatus >= 400 && requestStatus < 500) {
+    res.status(requestStatus).json({ success: false, message: 'Bad request', data: null });
+    return;
   }
 
   // Mongoose validation error

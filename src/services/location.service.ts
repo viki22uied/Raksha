@@ -4,7 +4,9 @@ import { touristService } from './tourist.service';
 import { geofenceService } from './geofence.service';
 import { anomalyService } from './anomaly.service';
 import { websocketService } from './websocket.service';
-import { ANOMALY_THRESHOLDS, WS_EVENTS } from '../utils/constants';
+import { notifyDashboard } from './dashboard.service';
+import { IAnomaly } from '../models/Anomaly';
+import { ANOMALY_THRESHOLDS, RISK_LEVEL, WS_EVENTS } from '../utils/constants';
 import { logger } from '../utils/logger';
 
 export interface PingInput {
@@ -24,91 +26,57 @@ class LocationService {
    * Ingest a single location ping.
    */
   async ingestPing(touristId: string, pingData: PingInput): Promise<ILocationPing> {
-    // Check geofence status
-    const zoneInfo = await geofenceService.checkPoint(pingData.lat, pingData.lng);
-
-    const ping = await LocationPing.create({
-      touristId: new Types.ObjectId(touristId),
-      lat: pingData.lat,
-      lng: pingData.lng,
-      altitude: pingData.altitude,
-      speed: pingData.speed,
-      heading: pingData.heading,
-      accuracy: pingData.accuracy,
-      battery: pingData.battery,
-      accelerometer: pingData.accelerometer,
-      zoneId: zoneInfo?.zoneId,
-      zoneName: zoneInfo?.zoneName,
-      isInsideSafeZone: zoneInfo?.isInside ?? false,
-      timestamp: pingData.timestamp || new Date(),
-    });
-
-    // Update tourist's last known location
-    await touristService.updateLocation(touristId, pingData.lat, pingData.lng);
-
-    // Emit WebSocket event
-    websocketService.emitToAdmin(WS_EVENTS.TOURIST_LOCATION_UPDATE, {
-      touristId,
-      lat: pingData.lat,
-      lng: pingData.lng,
-      speed: pingData.speed,
-      battery: pingData.battery,
-      zone: zoneInfo?.zoneName,
-      timestamp: ping.timestamp,
-    });
-
-    // Check for geofence breach
-    if (zoneInfo && !zoneInfo.isInside) {
-      await geofenceService.handleBreach(touristId, pingData.lat, pingData.lng, zoneInfo);
-    }
-
-    // Run anomaly detection on recent sequence
-    this.runAnomalyDetection(touristId).catch((err) =>
-      logger.error('Background anomaly detection failed', err)
-    );
-
+    const [ping] = await this.savePings(touristId, [pingData]);
     return ping;
   }
 
   /**
-   * Ingest a batch of location pings.
+   * Ingest a batch of location pings, such as after a phone was offline.
    */
   async ingestBatch(touristId: string, pings: PingInput[]): Promise<{ ingested: number }> {
-    const results = [];
+    const saved = await this.savePings(touristId, pings);
+    logger.info(`Batch ingested ${saved.length} pings for tourist ${touristId}`);
+    return { ingested: saved.length };
+  }
 
-    for (const pingData of pings) {
-      const zoneInfo = await geofenceService.checkPoint(pingData.lat, pingData.lng);
+  private async savePings(touristId: string, input: PingInput[]): Promise<ILocationPing[]> {
+    const pings = input
+      .map((p) => ({ ...p, timestamp: p.timestamp ? new Date(p.timestamp) : new Date() }))
+      .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    const zones = await Promise.all(pings.map((p) => geofenceService.checkPoint(p.lat, p.lng)));
 
-      results.push({
+    const saved = await LocationPing.insertMany(
+      pings.map((p, i) => ({
+        ...p,
         touristId: new Types.ObjectId(touristId),
-        lat: pingData.lat,
-        lng: pingData.lng,
-        altitude: pingData.altitude,
-        speed: pingData.speed,
-        heading: pingData.heading,
-        accuracy: pingData.accuracy,
-        battery: pingData.battery,
-        accelerometer: pingData.accelerometer,
-        zoneId: zoneInfo?.zoneId,
-        zoneName: zoneInfo?.zoneName,
-        isInsideSafeZone: zoneInfo?.isInside ?? false,
-        timestamp: pingData.timestamp || new Date(),
-      });
-    }
-
-    await LocationPing.insertMany(results);
-
-    // Update tourist location with most recent ping
-    const lastPing = pings[pings.length - 1];
-    await touristService.updateLocation(touristId, lastPing.lat, lastPing.lng);
-
-    // Run anomaly detection
-    this.runAnomalyDetection(touristId).catch((err) =>
-      logger.error('Background anomaly detection failed', err)
+        zoneId: zones[i]?.zoneId,
+        zoneName: zones[i]?.zoneName,
+        isInsideSafeZone: zones[i]?.riskLevel === RISK_LEVEL.SAFE,
+      }))
     );
 
-    logger.info(`Batch ingested ${results.length} pings for tourist ${touristId}`);
-    return { ingested: results.length };
+    // Old pings that arrive late must not move the tourist back.
+    const last = pings[pings.length - 1];
+    if (await touristService.updateLocation(touristId, last.lat, last.lng, last.timestamp)) {
+      for (let i = 0; i < pings.length; i++) {
+        await geofenceService.trackZone(touristId, pings[i].lat, pings[i].lng, zones[i]);
+      }
+      websocketService.emitToAdmin(WS_EVENTS.TOURIST_LOCATION_UPDATE, {
+        touristId,
+        lat: last.lat,
+        lng: last.lng,
+        speed: last.speed,
+        battery: last.battery,
+        zone: zones[zones.length - 1]?.zoneName,
+        timestamp: last.timestamp,
+      });
+      notifyDashboard();
+    }
+
+    this.runAnomalyDetection(touristId).catch((err) =>
+      logger.error(err, 'Background anomaly detection failed')
+    );
+    return saved as unknown as ILocationPing[];
   }
 
   /**
@@ -175,14 +143,10 @@ class LocationService {
   }
 
   /**
-   * Run anomaly detection asynchronously.
+   * Check the most recent pings for anomalies.
    */
-  private async runAnomalyDetection(touristId: string): Promise<void> {
-    const recentPings = await this.getRecentSequence(touristId);
-
-    if (recentPings.length < 5) return; // Need minimum sequence
-
-    await anomalyService.analyzeSequence(touristId, recentPings);
+  async runAnomalyDetection(touristId: string): Promise<IAnomaly | null> {
+    return anomalyService.analyzeSequence(touristId, await this.getRecentSequence(touristId));
   }
 }
 

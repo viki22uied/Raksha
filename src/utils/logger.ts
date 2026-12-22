@@ -2,7 +2,7 @@ import pino from 'pino';
 import { env } from '../config/env';
 
 export const logger = pino({
-  level: env.isDev ? 'debug' : 'info',
+  level: env.NODE_ENV === 'test' ? 'silent' : env.isDev ? 'debug' : 'info',
   transport: env.isDev
     ? {
         target: 'pino-pretty',

@@ -3,6 +3,7 @@ import path from 'path';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env';
+import { isDBConnected } from './config/db';
 import { errorMiddleware } from './middlewares/error.middleware';
 import { generalLimiter } from './middlewares/rateLimit.middleware';
 import { logger } from './utils/logger';
@@ -22,11 +23,21 @@ import healthRoutes from './routes/health.routes';
 const app = express();
 
 // ─── Global Middleware ──────────────────────────────────────────────
-app.use(helmet());
-app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+if (env.isProd) app.set('trust proxy', 1); // so rate limits see the real client IP
+app.set('query parser', 'simple');
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: { 'img-src': ["'self'", 'data:', 'https://*.tile.openstreetmap.org'] },
+    },
+    // OpenStreetMap needs to know which site its map tiles are for.
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  })
+);
+app.use(cors({ origin: env.CORS_ORIGIN }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
-app.use(generalLimiter);
+app.use('/api', generalLimiter);
 
 // ─── Request Logging ────────────────────────────────────────────────
 app.use((req, _res, next) => {
@@ -35,6 +46,11 @@ app.use((req, _res, next) => {
 });
 
 // ─── API Routes ─────────────────────────────────────────────────────
+app.use('/api/health', healthRoutes);
+app.use('/api', (_req, res, next) => {
+  if (isDBConnected()) return next();
+  res.status(503).json({ success: false, message: 'Database is not available. Try again soon.', data: null });
+});
 app.use('/api/auth', authRoutes);
 app.use('/api/tourists', touristRoutes);
 app.use('/api/locations', locationRoutes);
@@ -44,7 +60,6 @@ app.use('/api/alerts', alertRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/identity', identityRoutes);
 app.use('/api/admin', adminRoutes);
-app.use('/api/health', healthRoutes);
 
 // --- Frontend Serving (Monolith mode) -------------------------------
 const clientBuildPath = path.join(__dirname, '../client/dist');

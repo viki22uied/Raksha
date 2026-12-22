@@ -2,10 +2,6 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { touristService } from '../services/tourist.service';
 import { identityService } from '../services/identity.service';
-import multer from 'multer';
-
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
-export const uploadMiddleware = upload.single('document');
 
 export const getAll = asyncHandler(async (req: Request, res: Response) => {
   const page = parseInt(req.query.page as any) || 1;
@@ -29,7 +25,7 @@ export const uploadDocs = asyncHandler(async (req: Request, res: Response) => {
     res.status(400).json({ success: false, message: 'No file uploaded' });
     return;
   }
-  const doc = await identityService.uploadDocument(req.params.id as any, req.body.documentType || 'other', req.file);
+  const doc = await identityService.uploadDocument(req.params.id as any, req.body.documentType, req.file);
   res.status(201).json({ success: true, message: 'Document uploaded', data: doc });
 });
 

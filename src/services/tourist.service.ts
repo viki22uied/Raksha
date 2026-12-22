@@ -55,7 +55,7 @@ class TouristService {
     const profile = await TouristProfile.findOneAndUpdate(
       { userId },
       { $set: updateData },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).populate('userId', 'name email phone role isActive');
 
     if (!profile) {
@@ -67,22 +67,20 @@ class TouristService {
   }
 
   /**
-   * Update last known location.
+   * Update last known location. Returns false when a newer one is saved.
    */
-  async updateLocation(
-    userId: string,
-    lat: number,
-    lng: number
-  ): Promise<void> {
-    await TouristProfile.findOneAndUpdate(
-      { userId },
+  async updateLocation(userId: string, lat: number, lng: number, timestamp: Date): Promise<boolean> {
+    const result = await TouristProfile.updateOne(
       {
-        $set: {
-          lastKnownLocation: { lat, lng, timestamp: new Date() },
-          isOnline: true,
-        },
-      }
+        userId,
+        $or: [
+          { 'lastKnownLocation.timestamp': { $exists: false } },
+          { 'lastKnownLocation.timestamp': { $lte: timestamp } },
+        ],
+      },
+      { $set: { lastKnownLocation: { lat, lng, timestamp }, isOnline: true } }
     );
+    return result.matchedCount > 0;
   }
 
   /**

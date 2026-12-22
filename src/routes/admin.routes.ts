@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getDashboard, getLiveTourists, getResponders, getAuditLog, exportData, assignResponder, recomputeAnalytics } from '../controllers/admin.controller';
+import { getDashboard, getLiveTourists, getResponders, getAuditLog, exportData, assignResponder, recomputeAnalytics, createUser } from '../controllers/admin.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { adminMiddleware } from '../middlewares/admin.middleware';
 import { validate, schemas } from '../middlewares/validate.middleware';
@@ -15,6 +15,7 @@ router.get('/responders', getResponders);
 router.get('/audit', getAuditLog);
 router.get('/export', exportData);
 router.post('/assign-responder', validate(schemas.assignResponder), assignResponder);
+router.post('/users', validate(schemas.createUser), createUser);
 router.post('/recompute-analytics', recomputeAnalytics);
 
 export default router;

@@ -14,7 +14,6 @@ export interface IGeoFence extends Document {
   riskLevel: RiskLevel;
   isActive: boolean;
   maxCapacity?: number;
-  currentOccupancy: number;
   watchPriority: number;
   metadata?: Record<string, any>;
   createdBy: Types.ObjectId;
@@ -57,11 +56,6 @@ const GeoFenceSchema = new Schema<IGeoFence>(
       default: true,
     },
     maxCapacity: Number,
-    currentOccupancy: {
-      type: Number,
-      default: 0,
-      min: 0,
-    },
     watchPriority: {
       type: Number,
       default: 0,

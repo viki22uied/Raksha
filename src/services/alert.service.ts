@@ -1,10 +1,13 @@
 import { Types } from 'mongoose';
 import { Alert, IAlert } from '../models/Alert';
 import { User } from '../models/User';
+import { SosEvent } from '../models/SosEvent';
 import { websocketService } from './websocket.service';
+import { notifyDashboard } from './dashboard.service';
 import {
   ALERT_STATUS,
   ALERT_SEVERITY,
+  SOS_STATUS,
   AlertType,
   AlertSeverity,
   WS_EVENTS,
@@ -62,6 +65,8 @@ class AlertService {
       status: alert.status,
       timestamp: alert.timestamp,
     });
+
+    notifyDashboard();
 
     logger.info(`Alert created: ${alert.type} / ${alert.severity} — ${alert.cause}`);
     return alert;
@@ -184,9 +189,35 @@ class AlertService {
       eta,
     });
 
+    if (eta !== undefined) this.emitEta(alert);
     this.emitAlertUpdate(alert);
     logger.info(`Alert ${alertId} assigned to responder ${responderId}`);
     return alert;
+  }
+
+  /**
+   * Update how many minutes away the responder is.
+   */
+  async updateEta(alertId: string, eta: number, user: { userId: string; role: string }): Promise<IAlert> {
+    const alert = await Alert.findById(alertId);
+    if (!alert) throw new AppError('Alert not found', 404);
+    if (!alert.assignedTo || alert.status === ALERT_STATUS.RESOLVED) {
+      throw new AppError('No responder is on the way for this alert', 400);
+    }
+    if (user.role !== ROLES.ADMIN && alert.assignedTo.toString() !== user.userId) {
+      throw new AppError('Only the assigned responder can update the ETA', 403);
+    }
+    alert.responderEta = eta;
+    await alert.save();
+    this.emitEta(alert);
+    return alert;
+  }
+
+  /** Tell admins and the tourist when help will arrive. */
+  private emitEta(alert: IAlert): void {
+    const data = { alertId: alert._id, responderId: alert.assignedTo, eta: alert.responderEta, timestamp: new Date() };
+    websocketService.emitToAdmin(WS_EVENTS.RESPONDER_ETA, data);
+    websocketService.emitToTourist(alert.touristId.toString(), WS_EVENTS.RESPONDER_ETA, data);
   }
 
   /**
@@ -216,9 +247,13 @@ class AlertService {
   /**
    * Resolve an alert.
    */
-  async resolve(alertId: string, userId: string, notes?: string): Promise<IAlert> {
+  async resolve(alertId: string, userId: string, notes?: string, falseAlarm = false): Promise<IAlert> {
     const alert = await Alert.findById(alertId);
     if (!alert) throw new AppError('Alert not found', 404);
+
+    if (alert.status === ALERT_STATUS.RESOLVED) {
+      throw new AppError('Alert is already resolved', 400);
+    }
 
     const now = new Date();
     alert.status = ALERT_STATUS.RESOLVED;
@@ -228,21 +263,36 @@ class AlertService {
     alert.resolutionTime = (now.getTime() - alert.timestamp.getTime()) / 1000;
     await alert.save();
 
+    // Close the SOS too, so the tourist can raise a new one later.
+    if (alert.sosEventId) {
+      await SosEvent.findByIdAndUpdate(alert.sosEventId, {
+        status: falseAlarm ? SOS_STATUS.FALSE_ALARM : SOS_STATUS.RESOLVED,
+        resolvedAt: now,
+        resolvedBy: new Types.ObjectId(userId),
+        resolutionNotes: notes,
+      });
+    }
+
     this.emitAlertUpdate(alert);
     logger.info(`Alert ${alertId} resolved by ${userId}`);
     return alert;
   }
 
   /**
-   * Auto-assign responder (nearest available or round-robin).
+   * Auto-assign the active responder with the fewest open alerts.
    */
   private async autoAssignResponder(alert: IAlert): Promise<void> {
     try {
-      // Find available responders who don't have too many active alerts
-      const responder = await User.findOne({
-        role: ROLES.RESPONDER,
-        isActive: true,
-      }).lean();
+      const [responders, open] = await Promise.all([
+        User.find({ role: ROLES.RESPONDER, isActive: true }).sort({ _id: 1 }).lean(),
+        Alert.aggregate([
+          { $match: { assignedTo: { $exists: true }, status: { $ne: ALERT_STATUS.RESOLVED } } },
+          { $group: { _id: '$assignedTo', count: { $sum: 1 } } },
+        ]),
+      ]);
+      const load = new Map<string, number>(open.map((o) => [o._id.toString(), o.count]));
+      const loadOf = (r: { _id: Types.ObjectId }) => load.get(r._id.toString()) ?? 0;
+      const responder = responders.sort((a, b) => loadOf(a) - loadOf(b))[0];
 
       if (responder) {
         alert.assignedTo = responder._id as Types.ObjectId;
@@ -265,17 +315,23 @@ class AlertService {
   }
 
   /**
-   * Emit alert update via WebSocket.
+   * Send an alert change to admins, its responder and its tourist.
    */
   private emitAlertUpdate(alert: IAlert): void {
-    websocketService.emitToAdmin(WS_EVENTS.ALERT_UPDATED, {
+    const data = {
       alertId: alert._id,
       type: alert.type,
       severity: alert.severity,
       status: alert.status,
       assignedTo: alert.assignedTo,
       timestamp: new Date(),
-    });
+    };
+    websocketService.emitToAdmin(WS_EVENTS.ALERT_UPDATED, data);
+    websocketService.emitToTourist(alert.touristId.toString(), WS_EVENTS.ALERT_UPDATED, data);
+    if (alert.assignedTo) {
+      websocketService.emitToResponder(alert.assignedTo.toString(), WS_EVENTS.ALERT_UPDATED, data);
+    }
+    notifyDashboard();
   }
 
   /**

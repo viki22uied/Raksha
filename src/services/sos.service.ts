@@ -3,7 +3,6 @@ import { SosEvent, ISosEvent } from '../models/SosEvent';
 import { alertService } from './alert.service';
 import { websocketService } from './websocket.service';
 import { ALERT_TYPE, ALERT_SEVERITY, SOS_STATUS, WS_EVENTS } from '../utils/constants';
-import { AppError } from '../middlewares/error.middleware';
 import { logger } from '../utils/logger';
 
 export interface SosTriggerInput {
@@ -35,7 +34,9 @@ class SosService {
         accuracy: input.accuracy,
       };
       activeSos.battery = input.battery;
+      if (input.message) activeSos.message = input.message;
       await activeSos.save();
+      this.emitTriggered(activeSos);
       return activeSos;
     }
 
@@ -69,19 +70,22 @@ class SosService {
     sosEvent.linkedAlertId = alert._id as Types.ObjectId;
     await sosEvent.save();
 
-    // Emit WebSocket SOS event
-    websocketService.emitToAdmin(WS_EVENTS.TOURIST_SOS_TRIGGERED, {
-      sosEventId: sosEvent._id,
-      touristId,
-      location: sosEvent.location,
-      message: input.message,
-      battery: input.battery,
-      alertId: alert._id,
-      timestamp: sosEvent.timestamp,
-    });
+    this.emitTriggered(sosEvent);
 
     logger.warn(`SOS triggered by tourist ${touristId} at ${input.lat}, ${input.lng}`);
     return sosEvent;
+  }
+
+  private emitTriggered(sosEvent: ISosEvent): void {
+    websocketService.emitToAdmin(WS_EVENTS.TOURIST_SOS_TRIGGERED, {
+      sosEventId: sosEvent._id,
+      touristId: sosEvent.touristId,
+      location: sosEvent.location,
+      message: sosEvent.message,
+      battery: sosEvent.battery,
+      alertId: sosEvent.linkedAlertId,
+      timestamp: new Date(),
+    });
   }
 
   /**
@@ -130,33 +134,6 @@ class SosService {
       page,
       totalPages: Math.ceil(total / limit),
     };
-  }
-
-  /**
-   * Resolve an SOS event.
-   */
-  async resolve(
-    sosEventId: string,
-    resolvedBy: string,
-    notes?: string
-  ): Promise<ISosEvent> {
-    const sosEvent = await SosEvent.findByIdAndUpdate(
-      sosEventId,
-      {
-        status: SOS_STATUS.RESOLVED,
-        resolvedAt: new Date(),
-        resolvedBy: new Types.ObjectId(resolvedBy),
-        resolutionNotes: notes,
-      },
-      { new: true }
-    );
-
-    if (!sosEvent) {
-      throw new AppError('SOS event not found', 404);
-    }
-
-    logger.info(`SOS event resolved: ${sosEventId}`);
-    return sosEvent;
   }
 }
 

@@ -8,6 +8,7 @@ import { GeoFence } from '../models/GeoFence';
 import { AnalyticsSnapshot, IAnalyticsSnapshot } from '../models/AnalyticsSnapshot';
 import { alertService } from './alert.service';
 import { anomalyService } from './anomaly.service';
+import { websocketService } from './websocket.service';
 import { ROLES, ALERT_STATUS, SOS_STATUS } from '../utils/constants';
 import { getDayRange, getLastNDaysRange, getDayBucket, getHourBucket } from '../utils/time';
 import { logger } from '../utils/logger';
@@ -58,7 +59,6 @@ class AnalyticsService {
       },
       monitoring: {
         recentPingsLast5Min: recentPings,
-        uptimePercent: 99.9, // placeholder
       },
     };
   }
@@ -123,7 +123,8 @@ class AnalyticsService {
     const results = [];
 
     for (const zone of geofences) {
-      const [pingsInZone, breachAlerts] = await Promise.all([
+      const [currentOccupancy, pingsInZone, breachAlerts] = await Promise.all([
+        TouristProfile.countDocuments({ currentZoneId: zone._id, isOnline: true }),
         LocationPing.countDocuments({ zoneId: zone._id }),
         Alert.countDocuments({
           geofenceId: zone._id,
@@ -135,9 +136,9 @@ class AnalyticsService {
         zoneId: zone._id,
         name: zone.name,
         riskLevel: zone.riskLevel,
-        currentOccupancy: zone.currentOccupancy,
+        currentOccupancy,
         maxCapacity: zone.maxCapacity,
-        pressure: zone.maxCapacity ? (zone.currentOccupancy / zone.maxCapacity) * 100 : 0,
+        pressure: zone.maxCapacity ? (currentOccupancy / zone.maxCapacity) * 100 : 0,
         totalPings: pingsInZone,
         breachCount: breachAlerts,
         watchPriority: zone.watchPriority,
@@ -206,7 +207,7 @@ class AnalyticsService {
   async getPerformanceMetrics(): Promise<Record<string, any>> {
     const uptime = process.uptime();
     const memUsage = process.memoryUsage();
-    const connectedClients = 0; // websocket count
+    const connectedClients = await websocketService.getConnectedCount();
 
     return {
       uptime: {
@@ -267,9 +268,8 @@ class AnalyticsService {
       alertsBySeverity[a.severity] = (alertsBySeverity[a.severity] || 0) + 1;
     }
 
-    const snapshot = await AnalyticsSnapshot.create({
-      date: start,
-      period: 'daily',
+    // Running it again for the same day replaces the numbers.
+    const snapshot = await AnalyticsSnapshot.findOneAndUpdate({ date: start, period: 'daily' }, {
       totalTourists,
       activeTourists,
       newRegistrations,
@@ -290,7 +290,7 @@ class AnalyticsService {
         ? ((sosCounts[0]?.falseAlarms || 0) / sosCounts[0].total) * 100
         : 0,
       totalLocationPings: pingCount,
-    });
+    }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
 
     logger.info(`Daily analytics snapshot created for ${getDayBucket(targetDate)}`);
     return snapshot;

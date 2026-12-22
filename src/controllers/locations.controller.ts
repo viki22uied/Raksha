@@ -15,14 +15,14 @@ export const batch = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const getLatest = asyncHandler(async (req: Request, res: Response) => {
-  const ping = await locationService.getLatest(req.params.id as any);
+  const ping = await locationService.getLatest(req.params.touristId as any);
   res.json({ success: true, message: ping ? 'Latest location retrieved' : 'No location data found', data: ping });
 });
 
 export const getHistory = asyncHandler(async (req: Request, res: Response) => {
   const { startDate, endDate, page, limit } = req.query;
   const result = await locationService.getHistory(
-    req.params.id as any,
+    req.params.touristId as any,
     startDate ? new Date(startDate as string) : undefined,
     endDate ? new Date(endDate as string) : undefined,
     parseInt(page as string) || 1,

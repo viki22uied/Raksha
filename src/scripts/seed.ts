@@ -8,9 +8,17 @@ import { Alert } from '../models/Alert';
 import { SosEvent } from '../models/SosEvent';
 import { LocationPing } from '../models/LocationPing';
 import { AnalyticsSnapshot } from '../models/AnalyticsSnapshot';
+import { Anomaly } from '../models/Anomaly';
+import { IdentityDoc } from '../models/IdentityDoc';
+import { AdminAction } from '../models/AdminAction';
+import { getDayRange } from '../utils/time';
 import { ROLES, ALERT_TYPE, ALERT_SEVERITY, ALERT_STATUS, RISK_LEVEL, SOS_STATUS } from '../utils/constants';
 
 async function seed() {
+  // This deletes all data and adds logins that are public in the README.
+  if (env.isProd && !process.argv.includes('--force')) {
+    throw new Error('Seeding deletes all data. Use --force to run it in production');
+  }
   console.log('🌱 Starting seed...');
   await mongoose.connect(env.MONGO_URI);
   console.log('📦 Connected to MongoDB');
@@ -19,7 +27,7 @@ async function seed() {
   await Promise.all([
     User.deleteMany({}), TouristProfile.deleteMany({}), GeoFence.deleteMany({}),
     Alert.deleteMany({}), SosEvent.deleteMany({}), LocationPing.deleteMany({}),
-    AnalyticsSnapshot.deleteMany({}),
+    AnalyticsSnapshot.deleteMany({}), Anomaly.deleteMany({}), IdentityDoc.deleteMany({}), AdminAction.deleteMany({}),
   ]);
   console.log('🗑️  Cleared existing data');
 
@@ -40,7 +48,7 @@ async function seed() {
       userId: tourist1._id, nationality: 'American', passportNumber: 'US123456', gender: 'male', bloodGroup: 'O+',
       emergencyContacts: [{ name: 'Jane Smith', phone: '+14155555678', relationship: 'spouse' }],
       travelStartDate: new Date('2024-12-01'), travelEndDate: new Date('2024-12-15'), accommodation: 'Taj Hotel, Mumbai',
-      lastKnownLocation: { lat: 19.076, lng: 72.8777, timestamp: new Date() }, isOnline: true,
+      lastKnownLocation: { lat: 18.9235, lng: 72.8345, timestamp: new Date() }, isOnline: true,
     },
     {
       userId: tourist2._id, nationality: 'British', passportNumber: 'GB789012', gender: 'female', bloodGroup: 'A+',
@@ -65,7 +73,7 @@ async function seed() {
       { lat: 18.924, lng: 72.832 }, { lat: 18.924, lng: 72.838 },
       { lat: 18.920, lng: 72.838 }, { lat: 18.920, lng: 72.832 },
     ],
-    riskLevel: RISK_LEVEL.SAFE, maxCapacity: 500, currentOccupancy: 120, watchPriority: 3, createdBy: admin._id,
+    riskLevel: RISK_LEVEL.SAFE, maxCapacity: 500, watchPriority: 3, createdBy: admin._id,
   });
   const gf2 = await GeoFence.create({
     name: 'India Gate Zone', description: 'Safe tourist zone around India Gate, Delhi',
@@ -73,7 +81,7 @@ async function seed() {
       { lat: 28.614, lng: 77.228 }, { lat: 28.614, lng: 77.232 },
       { lat: 28.611, lng: 77.232 }, { lat: 28.611, lng: 77.228 },
     ],
-    riskLevel: RISK_LEVEL.SAFE, maxCapacity: 1000, currentOccupancy: 340, watchPriority: 5, createdBy: admin._id,
+    riskLevel: RISK_LEVEL.SAFE, maxCapacity: 1000, watchPriority: 5, createdBy: admin._id,
   });
   const gf3 = await GeoFence.create({
     name: 'Restricted Construction Area', description: 'Under construction — restricted access',
@@ -90,10 +98,11 @@ async function seed() {
   const pings = [];
   for (let i = 0; i < 20; i++) {
     pings.push({
-      touristId: tourist1._id, lat: 19.076 + (Math.random() - 0.5) * 0.01,
-      lng: 72.8777 + (Math.random() - 0.5) * 0.01, speed: Math.random() * 15,
-      heading: Math.random() * 360, battery: 80 - i, altitude: 10,
-      accelerometer: { x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: 9.8 + Math.random() * 0.5 },
+      // A slow walk through the Gateway of India zone, newest ping first
+      touristId: tourist1._id, lat: 18.9235 - i * 0.00015,
+      lng: 72.8345 + Math.sin(i / 3) * 0.0003, speed: 1 + Math.random() * 0.3,
+      heading: 0, battery: 80 - Math.floor(i / 2), altitude: 10,
+      accelerometer: { x: 0.1, y: 0.1, z: 9.7 + Math.random() * 0.3 },
       timestamp: new Date(now - i * 60000), zoneId: gf1._id, zoneName: gf1.name, isInsideSafeZone: true,
     });
   }
@@ -101,7 +110,7 @@ async function seed() {
   console.log('📍 Location pings created');
 
   // Alerts
-  await Alert.create([
+  const [, sosAlert] = await Alert.create([
     {
       type: ALERT_TYPE.GEOFENCE_BREACH, severity: ALERT_SEVERITY.MEDIUM,
       cause: 'Tourist exited India Gate Zone', touristId: tourist2._id,
@@ -111,7 +120,7 @@ async function seed() {
     {
       type: ALERT_TYPE.SOS, severity: ALERT_SEVERITY.CRITICAL,
       cause: 'SOS triggered by tourist', touristId: tourist1._id,
-      location: { lat: 19.076, lng: 72.877 }, status: ALERT_STATUS.ASSIGNED,
+      location: { lat: 18.9235, lng: 72.8345 }, status: ALERT_STATUS.ASSIGNED,
       assignedTo: responder1._id, assignedAt: new Date(now - 1800000),
       acknowledgedAt: new Date(now - 2400000), responseTime: 600, timestamp: new Date(now - 3000000),
     },
@@ -127,23 +136,28 @@ async function seed() {
   console.log('🚨 Alerts created');
 
   // SOS events
-  await SosEvent.create({
-    touristId: tourist1._id, location: { lat: 19.076, lng: 72.877 },
+  const sosEvent = await SosEvent.create({
+    touristId: tourist1._id, location: { lat: 18.9235, lng: 72.8345 },
     status: SOS_STATUS.ACTIVE, message: 'I need help! Lost in the crowd.',
     battery: 35, timestamp: new Date(now - 3000000),
   });
+  sosAlert.sosEventId = sosEvent._id;
+  await sosAlert.save();
+  sosEvent.linkedAlertId = sosAlert._id;
+  await sosEvent.save();
+  await TouristProfile.updateOne({ userId: tourist1._id }, { currentZoneId: gf1._id });
   console.log('🆘 SOS events created');
 
   // Analytics snapshot
   await AnalyticsSnapshot.create({
-    date: new Date(), period: 'daily', totalTourists: 3, activeTourists: 2, newRegistrations: 1,
+    date: getDayRange(new Date(now - 86400000)).start, period: 'daily', totalTourists: 3, activeTourists: 2, newRegistrations: 1,
     totalAlerts: 3, pendingAlerts: 1, resolvedAlerts: 1,
     alertsByType: { geofence_breach: 1, sos: 1, anomaly: 1 },
     alertsBySeverity: { medium: 1, critical: 1, high: 1 },
     averageResponseTimeSeconds: 450, averageResolutionTimeSeconds: 2400, resolutionRate: 33.3,
     totalAnomalies: 1, anomaliesByType: { erratic_movement: 1 }, averageAnomalyScore: 0.72,
     totalSosEvents: 1, activeSosEvents: 1, falseAlarmRate: 0,
-    totalLocationPings: 20, averageSpeed: 7.5, uptime: 99.9,
+    totalLocationPings: 20,
   });
   console.log('📊 Analytics snapshot created');
 
