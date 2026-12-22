@@ -5,6 +5,7 @@ import { lstmService } from './lstm.service';
 import { websocketService } from './websocket.service';
 import {
   ANOMALY_TYPE,
+  AnomalyType,
   ANOMALY_THRESHOLDS,
   ALERT_TYPE,
   ALERT_SEVERITY,
@@ -17,30 +18,38 @@ import { Types } from 'mongoose';
 
 class AnomalyService {
   /**
-   * Analyze a sequence of recent pings for anomalies.
+   * Analyze recent pings (newest first) for anomalies.
    */
   async analyzeSequence(touristId: string, pings: ILocationPing[]): Promise<IAnomaly | null> {
-    if (pings.length < 5) return null;
+    const orderedPings = this.currentTrip([...pings].reverse());
+    if (orderedPings.length < 5) return null;
 
-    // Reverse so oldest is first
-    const orderedPings = [...pings].reverse();
-
-    // Build sequence for LSTM
     const sequence = this.buildSequence(orderedPings);
+    const prediction = lstmService.predictSequence(sequence);
 
-    // Get LSTM prediction
-    const prediction = await lstmService.predictSequence(sequence);
+    // The model judges movement. Rules cover long stops, which it was not
+    // trained on, and everything else while there are too few pings for it.
+    const ruleResult = prediction
+      ? { ...this.checkProlongedStationary(orderedPings), type: ANOMALY_TYPE.PROLONGED_STATIONARY as string }
+      : this.runRuleBasedChecks(orderedPings);
 
-    // Also run rule-based checks
-    const ruleResult = this.runRuleBasedChecks(orderedPings);
-
-    // Combine LSTM score with rule-based checks
-    const combinedScore = Math.max(prediction.score, ruleResult.score);
-    const anomalyType = ruleResult.type || prediction.label;
-    const reason = ruleResult.reason || prediction.reason;
+    const fromModel = prediction !== null && prediction.score >= ruleResult.score;
+    const combinedScore = fromModel ? prediction.score : ruleResult.score;
+    const anomalyType = (fromModel ? prediction.label : ruleResult.type) as AnomalyType;
+    const reason = fromModel ? prediction.reason : ruleResult.reason;
 
     // Only flag if above threshold
     if (combinedScore < ANOMALY_THRESHOLDS.SCORE_LOW) {
+      return null;
+    }
+
+    // The same event stays in view for many pings, so report it once.
+    const recent = await Anomaly.findOne({
+      touristId: new Types.ObjectId(touristId),
+      anomalyType,
+      timestamp: { $gte: new Date(Date.now() - ANOMALY_THRESHOLDS.COOLDOWN_MINUTES * 60000) },
+    }).sort({ timestamp: -1 });
+    if (recent && (recent.linkedAlertId || combinedScore < ANOMALY_THRESHOLDS.SCORE_MEDIUM)) {
       return null;
     }
 
@@ -61,7 +70,7 @@ class AnomalyService {
       severity,
       reason,
       location: { lat: lastPing.lat, lng: lastPing.lng },
-      modelVersion: 'rule-based-v1',
+      modelVersion: fromModel ? lstmService.version : 'rules-v1',
       rawPrediction: { lstm: prediction, rules: ruleResult },
       timestamp: new Date(),
     });
@@ -100,9 +109,20 @@ class AnomalyService {
   }
 
   /**
+   * Keep only the pings after the last long break, such as a night's sleep.
+   */
+  private currentTrip(pings: ILocationPing[]): ILocationPing[] {
+    for (let i = pings.length - 1; i > 0; i--) {
+      const minutes = timeDiffSeconds(new Date(pings[i - 1].timestamp), new Date(pings[i].timestamp)) / 60;
+      if (minutes > ANOMALY_THRESHOLDS.NEW_TRIP_GAP_MINUTES) return pings.slice(i);
+    }
+    return pings;
+  }
+
+  /**
    * Build sequence input from pings for LSTM model.
    */
-  private buildSequence(pings: ILocationPing[]): ISequencePoint[] {
+  buildSequence(pings: ILocationPing[]): ISequencePoint[] {
     const sequence: ISequencePoint[] = [];
 
     for (let i = 1; i < pings.length; i++) {
@@ -125,7 +145,8 @@ class AnomalyService {
       sequence.push({
         lat: curr.lat,
         lng: curr.lng,
-        speed: curr.speed || 0,
+        // Some phones send no speed, so work it out from the distance.
+        speed: curr.speed ?? (haversineDistance(prev, curr) / Math.max(timeDelta, 1)) * 3.6,
         timeDelta,
         accelerationMagnitude: accelMag,
       });
@@ -137,7 +158,7 @@ class AnomalyService {
   /**
    * Rule-based anomaly checks.
    */
-  private runRuleBasedChecks(pings: ILocationPing[]): {
+  runRuleBasedChecks(pings: ILocationPing[]): {
     score: number;
     type: string;
     reason: string;

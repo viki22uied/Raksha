@@ -1,43 +1,41 @@
+import { anomalyService } from '../src/services/anomaly.service';
 import { lstmService } from '../src/services/lstm.service';
-import { ISequencePoint } from '../src/models/Anomaly';
+import { evaluate, loadTestSet, lstmFlags, ruleFlags, toPings } from '../src/scripts/evaluate';
 
 describe('LSTM Service', () => {
-  it('should return low score for insufficient data', async () => {
-    const result = await lstmService.predictSequence([]);
-    expect(result.score).toBe(0);
+  const trips = loadTestSet();
+
+  it('should load the trained model', () => {
+    expect(lstmService.isModelReady()).toBe(true);
+    expect(lstmService.version).toBe('lstm-autoencoder-v1');
   });
 
-  it('should return a prediction for normal sequence', async () => {
-    const sequence: ISequencePoint[] = Array.from({ length: 10 }, (_, i) => ({
-      lat: 19.076 + i * 0.0001,
-      lng: 72.877 + i * 0.0001,
-      speed: 5,
-      timeDelta: 60,
-      accelerationMagnitude: 9.8,
-    }));
+  it('should return null when there are too few points', () => {
+    expect(lstmService.predictSequence([])).toBeNull();
+    expect(lstmService.predictSequence(anomalyService.buildSequence(toPings(trips[0]).slice(0, 10)))).toBeNull();
+  });
 
-    const result = await lstmService.predictSequence(sequence);
-    expect(result).toHaveProperty('score');
-    expect(result).toHaveProperty('label');
-    expect(result).toHaveProperty('reason');
-    expect(result).toHaveProperty('confidence');
-    expect(result.score).toBeGreaterThanOrEqual(0);
+  it('should give the same errors as the Python model', () => {
+    for (const trip of trips.slice(0, 300)) {
+      const { error } = lstmService.predictSequence(anomalyService.buildSequence(toPings(trip)))!;
+      // Test pings are rounded, so allow a small difference.
+      expect(Math.abs(error - trip.error)).toBeLessThan(0.05 + trip.error * 0.05);
+    }
+  });
+
+  it('should keep the results written in the README', () => {
+    const lstm = evaluate(trips, lstmFlags);
+    const rules = evaluate(trips, ruleFlags);
+    expect(lstm.precision).toBeGreaterThan(0.93);
+    expect(lstm.recall).toBeGreaterThan(0.89);
+    expect(lstm.f1).toBeGreaterThan(rules.f1);
+  });
+
+  it('should explain a signal gap', () => {
+    const trip = trips.find((t) => t.kind === 'signal_gap')!;
+    const result = lstmService.predictSequence(anomalyService.buildSequence(toPings(trip)))!;
+    expect(result.label).toBe('signal_loss');
+    expect(result.score).toBeGreaterThan(0.3);
     expect(result.score).toBeLessThanOrEqual(1);
-  });
-
-  it('should detect high speed variance as erratic', async () => {
-    const sequence: ISequencePoint[] = Array.from({ length: 10 }, (_, i) => ({
-      lat: 19.076, lng: 72.877,
-      speed: i % 2 === 0 ? 100 : 0,
-      timeDelta: 30,
-      accelerationMagnitude: i % 2 === 0 ? 20 : 1,
-    }));
-
-    const result = await lstmService.predictSequence(sequence);
-    expect(result.score).toBeGreaterThan(0);
-  });
-
-  it('should report model not ready', () => {
-    expect(lstmService.isModelReady()).toBe(false);
   });
 });

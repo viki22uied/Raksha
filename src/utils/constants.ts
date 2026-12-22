@@ -55,6 +55,7 @@ export const ANOMALY_TYPE = {
   PROLONGED_STATIONARY: 'prolonged_stationary',
   ERRATIC_MOVEMENT: 'erratic_movement',
   BOUNDARY_PRESSURE: 'boundary_pressure',
+  SIGNAL_LOSS: 'signal_loss',
 } as const;
 
 export type AnomalyType = (typeof ANOMALY_TYPE)[keyof typeof ANOMALY_TYPE];
@@ -92,6 +93,7 @@ export const ADMIN_ACTION_TYPE = {
   IDENTITY_VERIFY: 'identity_verify',
   ANALYTICS_RECOMPUTE: 'analytics_recompute',
   EXPORT_DATA: 'export_data',
+  USER_CREATE: 'user_create',
 } as const;
 
 export type AdminActionType = (typeof ADMIN_ACTION_TYPE)[keyof typeof ADMIN_ACTION_TYPE];
@@ -126,4 +128,6 @@ export const ANOMALY_THRESHOLDS = {
   STATIONARY_MINUTES: 30,
   SPEED_ERRATIC_THRESHOLD: 50, // km/h sudden change
   DRIFT_DISTANCE_METERS: 500,
+  COOLDOWN_MINUTES: 15,
+  NEW_TRIP_GAP_MINUTES: 120,
 } as const;
