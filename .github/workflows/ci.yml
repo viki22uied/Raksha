@@ -11,11 +11,42 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+      ipfs:
+        image: ipfs/kubo:v0.39.0
+        ports: ["5001:5001"]
+    env:
+      TEST_IPFS_URL: http://127.0.0.1:5001
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm ci
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
       - run: npm test
+      - run: npm run evaluate
+
+  build:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+    env:
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
+      - name: Start the server and check it
+        run: |
+          npm start &
+          curl --retry 20 --retry-delay 1 --retry-all-errors -sf http://localhost:3000/api/health
+          curl -sf http://localhost:3000/ | grep RakshaSetu
