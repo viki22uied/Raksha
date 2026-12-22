@@ -1,133 +1,152 @@
-import React, { useEffect, useState } from 'react';
-import { identityAPI, authAPI } from '../api';
+import React, { useCallback, useEffect, useState } from 'react';
+import { errorText, identityAPI, touristAPI, type CurrentUser } from '../api';
 
-interface IdentityScreenProps { isActive: boolean; }
+interface IdentityScreenProps {
+  isActive: boolean;
+  user: CurrentUser;
+}
 
-const IdentityScreen: React.FC<IdentityScreenProps> = ({ isActive }) => {
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const DOCUMENT_TYPES = ['passport', 'national_id', 'driving_license', 'visa', 'other'];
+const STEP: Record<string, string> = { done: 'saved', failed: 'failed', not_configured: 'not set up' };
+const field = { border: '1px solid rgba(17,17,17,0.15)', borderRadius: 8, padding: 8, width: '100%', background: 'white', color: 'var(--text)' };
+
+const IdentityScreen: React.FC<IdentityScreenProps> = ({ isActive, user }) => {
+  const isTourist = user.role === 'tourist';
   const [profile, setProfile] = useState<any>(null);
   const [docs, setDocs] = useState<any[]>([]);
-
+  const [form, setForm] = useState({ nationality: '', bloodGroup: '', medicalNotes: '' });
   const [editing, setEditing] = useState(false);
-  const [formData, setFormData] = useState({ name: 'Priya Sharma', bloodGroup: 'B+', nationality: 'Bengaluru', phone: '+91 9876543210' });
+  const [documentType, setDocumentType] = useState('passport');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
 
-  useEffect(() => {
-    const token = localStorage.getItem('raksha_token');
-    if (!token) return;
-    
-    // Attempt backend fetch, fallback to defaults
-    authAPI.getMe().then((r) => {
-      const u = r.data?.data;
-      if (u) {
-        setProfile(u);
-        setFormData({ name: u.name, bloodGroup: 'B+', nationality: 'India', phone: u.phone || '+91 9876543210' });
-        identityAPI.getDocuments(u._id).then((dr) => setDocs(dr.data?.data || [])).catch(() => {});
-      }
-    }).catch(() => {
-      // Mock Data if API not ready
-      setProfile({ _id: 't-1421', name: 'Mock User', role: 'tourist' });
-    });
-  }, []);
+  const load = useCallback(async () => {
+    try {
+      const [p, d] = await Promise.all([touristAPI.getById(user._id), identityAPI.getDocuments(user._id)]);
+      const { nationality = '', bloodGroup = '', medicalNotes = '' } = p.data.data;
+      setProfile(p.data.data);
+      setForm({ nationality, bloodGroup, medicalNotes });
+      setDocs(d.data.data);
+    } catch (err) {
+      setMessage(errorText(err));
+    }
+  }, [user]);
 
-  const handleSave = () => {
-    // Usually touristAPI.update()
-    setEditing(false);
+  useEffect(() => { if (isTourist) load(); }, [isTourist, load]);
+
+  const run = async (action: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      await action();
+      await load();
+      setMessage(done);
+    } catch (err) {
+      setMessage(errorText(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleLogout = () => {
+  const save = () => run(async () => {
+    await touristAPI.update(user._id, Object.fromEntries(Object.entries(form).filter(([, v]) => v)));
+    setEditing(false);
+  }, 'Profile saved.');
+
+  const upload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) run(() => identityAPI.upload(file, documentType), 'Document uploaded.');
+  };
+
+  const logout = () => {
     localStorage.removeItem('raksha_token');
     window.location.reload();
   };
-
-  const name = formData.name;
-  const did = docs[0]?.did || 'did:ethr:0x8af3...2cd1';
-  const ipfsHash = docs[0]?.ipfsCid ? `${docs[0].ipfsCid.slice(0, 4)}...${docs[0].ipfsCid.slice(-4)}` : 'Qm7x...3kd2';
 
   return (
     <section className={`screen ${isActive ? 'active' : ''}`}>
       <header className="header">
         <div className="header-inner glass">
           <div style={{ flex: 1 }}>
-            <div className="eyebrow">User settings</div>
+            <div className="eyebrow">{user.role}</div>
             <div className="title">Profile & ID</div>
           </div>
-          <button className="icon-btn" onClick={handleLogout} style={{ fontSize: 12, padding: '0 12px', width: 'auto', background: 'rgba(239,68,68,0.2)', color: '#ef4444' }}>Out</button>
+          <button className="icon-btn" onClick={logout} style={{ fontSize: 12, padding: '0 12px', width: 'auto', background: 'rgba(239,68,68,0.2)', color: '#b91c1c' }}>Log out</button>
         </div>
       </header>
 
       <div className="stack">
+        {message && <article className="glass card" role="status"><div className="subtext">{message}</div></article>}
+
         <article className="glass card">
           <div className="row" style={{ alignItems: 'flex-start' }}>
             <div style={{ flex: 1 }}>
-              <div className="label">Tourist profile</div>
-              {editing ? (
-                <input 
-                  value={formData.name} 
-                  onChange={(e) => setFormData({...formData, name: e.target.value})} 
-                  style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: 'white', padding: 8, borderRadius: 6, marginTop: 8, fontSize: 20, width: '100%' }}
-                />
-              ) : (
-                <div className="section-title" style={{ marginTop: 8, fontSize: 24 }}>{name}</div>
-              )}
+              <div className="section-title" style={{ fontSize: 24 }}>{user.name}</div>
+              <div className="subtext" style={{ marginTop: 4 }}>{user.email}{user.phone && ` · ${user.phone}`}</div>
             </div>
-            <button 
-              onClick={() => editing ? handleSave() : setEditing(true)} 
-              style={{ background: editing ? 'white' : 'rgba(255,255,255,0.1)', color: editing ? 'black' : 'white', padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600 }}
-            >
-              {editing ? 'Save' : 'Edit'}
-            </button>
+            {isTourist && profile && (
+              <button className="chip" disabled={busy} onClick={() => (editing ? save() : setEditing(true))}>{editing ? 'Save' : 'Edit'}</button>
+            )}
           </div>
-          
-          <div className="subtext" style={{ marginTop: 6 }}>
-            {profile?._id?.slice(0,6).toUpperCase() || 'T-1421'} · {formData.nationality} · verified at entry checkpoint.
-          </div>
-          <div className="grid-2" style={{ marginTop: 12 }}>
-            <div className="kpi">
-              <div className="mini-title">Ethereum DID</div>
-              <div style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.35 }}>{did}</div>
+          {isTourist && profile && (
+            <div className="grid-2" style={{ marginTop: 12 }}>
+              <label className="kpi">
+                <div className="mini-title">Nationality</div>
+                {editing
+                  ? <input style={field} value={form.nationality} onChange={(e) => setForm({ ...form, nationality: e.target.value })} />
+                  : <strong>{form.nationality || '-'}</strong>}
+              </label>
+              <label className="kpi">
+                <div className="mini-title">Blood group</div>
+                {editing ? (
+                  <select style={field} value={form.bloodGroup} onChange={(e) => setForm({ ...form, bloodGroup: e.target.value })}>
+                    <option value="">-</option>
+                    {BLOOD_GROUPS.map((b) => <option key={b}>{b}</option>)}
+                  </select>
+                ) : <strong>{form.bloodGroup || '-'}</strong>}
+              </label>
+              <label className="kpi">
+                <div className="mini-title">Medical notes</div>
+                {editing
+                  ? <input style={field} value={form.medicalNotes} onChange={(e) => setForm({ ...form, medicalNotes: e.target.value })} />
+                  : <strong>{form.medicalNotes || '-'}</strong>}
+              </label>
+              <div className="kpi">
+                <div className="mini-title">Emergency contacts</div>
+                <strong>{profile.emergencyContacts?.length || 0}</strong>
+              </div>
             </div>
-            <div className="kpi">
-              <div className="mini-title">IPFS hash</div>
-              <div style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.35 }}>{ipfsHash}</div>
-            </div>
-            <div className="kpi">
-              <div className="mini-title">Phone</div>
-              {editing ? (
-                 <input value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.2)', color: 'white', padding: 4, width: '100%', borderRadius: 4 }} />
-              ) : (
-                 <div style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.35 }}>{formData.phone}</div>
-              )}
-            </div>
-            <div className="kpi">
-              <div className="mini-title">Blood group</div>
-              {editing ? (
-                 <input value={formData.bloodGroup} onChange={(e) => setFormData({...formData, bloodGroup: e.target.value})} style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.2)', color: 'white', padding: 4, width: '100%', borderRadius: 4 }} />
-              ) : (
-                 <div style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.35 }}>{formData.bloodGroup}</div>
-              )}
-            </div>
-          </div>
+          )}
         </article>
 
-        <article className="glass card">
-          <div className="section-title">Emergency packet</div>
-          <div className="subtext" style={{ marginTop: 6 }}>
-            Passport, nationality, contacts, medical notes, and responder-safe verification trail.
-          </div>
-          <div className="grid-2" style={{ marginTop: 12 }}>
-            <div className="list-item">
-              <strong>Contacts</strong>
-              <div className="tiny" style={{ marginTop: 4 }}>
-                {profile?.emergencyContacts?.length || 2} encrypted family contacts
-              </div>
+        {isTourist && (
+          <article className="glass card">
+            <div className="section-title">Identity documents</div>
+            <div className="subtext" style={{ marginTop: 4, overflowWrap: 'anywhere' }}>{profile?.did || 'You get a DID with your first document.'}</div>
+            <div className="list" style={{ marginTop: 12 }}>
+              {docs.map((d) => (
+                <div className="list-item" key={d._id}>
+                  <div className="row">
+                    <strong>{d.documentType.replace('_', ' ')}</strong>
+                    <span className="badge">{d.verificationStatus}</span>
+                  </div>
+                  <div className="tiny" style={{ marginTop: 4 }}>IPFS: {STEP[d.ipfsStatus]} · Ethereum: {STEP[d.anchorStatus]}</div>
+                </div>
+              ))}
             </div>
-            <div className="list-item">
-              <strong>Medical</strong>
-              <div className="tiny" style={{ marginTop: 4 }}>
-                {profile?.medicalNotes || 'No allergy flags'}
-              </div>
+            <div className="grid-2" style={{ marginTop: 12, alignItems: 'center' }}>
+              <select aria-label="Document type" style={field} value={documentType} onChange={(e) => setDocumentType(e.target.value)}>
+                {DOCUMENT_TYPES.map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
+              </select>
+              <label className="chip" style={{ textAlign: 'center', cursor: 'pointer' }}>
+                {busy ? 'Working...' : 'Upload'}
+                <input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={upload} disabled={busy} hidden />
+              </label>
             </div>
-          </div>
-        </article>
+          </article>
+        )}
       </div>
     </section>
   );

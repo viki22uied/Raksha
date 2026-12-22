@@ -1,138 +1,103 @@
-import React from 'react';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Radar, RadarChart, PolarGrid, PolarAngleAxis, BarChart, Bar, CartesianGrid } from 'recharts';
+import React, { useEffect, useState } from 'react';
+import { XAxis, YAxis, Tooltip, ResponsiveContainer, BarChart, Bar, CartesianGrid } from 'recharts';
+import { analyticsAPI, errorText } from '../api';
+import socketService from '../api/socket';
 
 interface AnalyticsScreenProps {
   isActive: boolean;
 }
 
-const hourlyData = [
-  { time: '06:00', tourists: 120 }, { time: '08:00', tourists: 450 },
-  { time: '10:00', tourists: 1200 }, { time: '12:00', tourists: 2100 },
-  { time: '14:00', tourists: 2300 }, { time: '16:00', tourists: 1800 },
-  { time: '18:00', tourists: 1100 }, { time: '20:00', tourists: 400 },
-];
+const EVENTS = ['analytics:updated', 'admin:dashboard:update'];
+const name = (key: string) => key.replace(/_/g, ' ');
 
-const pieData = [
-  { name: 'Virupaksha', value: 450, color: '#3b82f6' },
-  { name: 'Vittala', value: 380, color: '#10b981' },
-  { name: 'Matanga', value: 150, color: '#f59e0b' },
-  { name: 'Others', value: 200, color: '#8b5cf6' },
-];
-
-const radarData = [
-  { subject: 'Tracking', A: 98, fullMark: 100 },
-  { subject: 'LSTM', A: 92, fullMark: 100 },
-  { subject: 'SOS Resp', A: 95, fullMark: 100 },
-  { subject: 'Blockchain', A: 100, fullMark: 100 },
-  { subject: 'Uptime', A: 99, fullMark: 100 },
-];
-
-const barData = [
-  { name: 'Mon', alerts: 12 }, { name: 'Tue', alerts: 8 }, { name: 'Wed', alerts: 15 },
-  { name: 'Thu', alerts: 5 }, { name: 'Fri', alerts: 20 }, { name: 'Sat', alerts: 35 }, { name: 'Sun', alerts: 42 }
-];
+const Bars: React.FC<{ data: { name: string; value: number }[]; color: string }> = ({ data, color }) => (
+  <div style={{ width: '100%', height: 170, marginTop: 12 }}>
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={data} margin={{ top: 0, right: 0, left: -25, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
+        <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#555' }} dy={6} />
+        <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#555' }} />
+        <Tooltip cursor={{ fill: 'rgba(0,0,0,0.03)' }} contentStyle={{ borderRadius: 8, border: 'none' }} />
+        <Bar dataKey="value" fill={color} radius={[4, 4, 0, 0]} maxBarSize={30} />
+      </BarChart>
+    </ResponsiveContainer>
+  </div>
+);
 
 const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ isActive }) => {
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isActive) return;
+    let cancelled = false;
+    const load = () => {
+      Promise.all([analyticsAPI.getRealtime(), analyticsAPI.getAlerts(), analyticsAPI.getBehavior(), analyticsAPI.getHistorical()])
+        .then(([realtime, alerts, behavior, history]) => {
+          if (cancelled) return;
+          setData({
+            realtime: realtime.data.data, alerts: alerts.data.data,
+            behavior: behavior.data.data, history: history.data.data,
+          });
+          setError('');
+        })
+        .catch((err) => { if (!cancelled) setError(errorText(err)); });
+    };
+    load();
+    EVENTS.forEach((e) => socketService.on(e, load));
+    return () => { cancelled = true; EVENTS.forEach((e) => socketService.off(e, load)); };
+  }, [isActive]);
+
+  const kpis = data && [
+    { label: 'Tourists online', value: data.realtime.tourists.active, note: `of ${data.realtime.tourists.total} registered` },
+    { label: 'Open alerts', value: data.realtime.alerts.active, note: `${data.realtime.sos.active} active SOS` },
+    { label: 'Average response', value: `${Math.round(data.realtime.alerts.avgResponseTime / 60)} min`, note: 'until an alert is acknowledged' },
+    { label: 'Anomalies', value: data.behavior.anomalies.total, note: 'in the last 7 days' },
+  ];
+  const toBars = (counts: Record<string, number>) => Object.entries(counts).map(([key, value]) => ({ name: name(key), value }));
+
   return (
     <section className={`screen ${isActive ? 'active' : ''}`}>
       <header className="header">
         <div className="header-inner glass">
           <div style={{ flex: 1 }}>
-            <div className="eyebrow">Executive Summary</div>
-            <div className="title">AI Analytics Command</div>
+            <div className="eyebrow">Live numbers</div>
+            <div className="title">Analytics</div>
           </div>
-          <button className="icon-btn">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
-          </button>
         </div>
       </header>
 
       <div className="stack" style={{ paddingBottom: 100 }}>
-        {/* KPI Row */}
-        <div className="grid-2">
-          <article className="glass card" style={{ padding: 16 }}>
-            <div className="mini-title">LSTM Confidence</div>
-            <div className="value" style={{ fontSize: 26, color: '#10b981' }}>94.2%</div>
-            <div className="tiny" style={{ marginTop: 4 }}>Real-time inference</div>
-          </article>
-          <article className="glass card" style={{ padding: 16 }}>
-            <div className="mini-title">Total Active IDs</div>
-            <div className="value" style={{ fontSize: 26, color: '#3b82f6' }}>1,180</div>
-            <div className="tiny" style={{ marginTop: 4 }}>Anchored on Ethereum</div>
-          </article>
-        </div>
-
-        {/* Area Chart: Crowd Volume */}
-        <article className="glass card">
-          <div className="label">24h Prediction Model</div>
-          <div className="section-title" style={{ marginTop: '4px', marginBottom: '16px' }}>Tourists Volume & Forecast</div>
-          <div style={{ width: '100%', height: 180 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={hourlyData} margin={{ top: 5, right: 0, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorTourists" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4}/>
-                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="time" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#666' }} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#666' }} />
-                <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
-                <Area type="monotone" dataKey="tourists" stroke="#3b82f6" strokeWidth={3} fillOpacity={1} fill="url(#colorTourists)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        {/* Pie Row */}
-        <div className="grid-2">
-          <article className="glass card" style={{ padding: 16 }}>
-             <div className="label">Geospatial Load</div>
-             <div style={{ width: '100%', height: 140, marginTop: 8 }}>
-               <ResponsiveContainer width="100%" height="100%">
-                 <PieChart>
-                   <Pie data={pieData} cx="50%" cy="50%" innerRadius={35} outerRadius={55} paddingAngle={2} dataKey="value" stroke="none">
-                     {pieData.map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}
-                   </Pie>
-                   <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
-                 </PieChart>
-               </ResponsiveContainer>
-             </div>
-             <div className="tiny" style={{ textAlign: 'center', marginTop: 4 }}>Density across 4 zones</div>
-          </article>
-          
-          <article className="glass card" style={{ padding: 16 }}>
-             <div className="label">System Health</div>
-             <div style={{ width: '100%', height: 140, marginTop: 8 }}>
-               <ResponsiveContainer width="100%" height="100%">
-                 <RadarChart cx="50%" cy="50%" outerRadius={45} data={radarData}>
-                   <PolarGrid stroke="#e5e7eb" />
-                   <PolarAngleAxis dataKey="subject" tick={{ fontSize: 8, fill: '#666' }} />
-                   <Radar name="Platform" dataKey="A" stroke="#10b981" fill="#10b981" fillOpacity={0.3} />
-                 </RadarChart>
-               </ResponsiveContainer>
-             </div>
-             <div className="tiny" style={{ textAlign: 'center', marginTop: 4 }}>End-to-end diagnostic</div>
-          </article>
-        </div>
-
-        {/* Bar Chart: Alerts */}
-        <article className="glass card">
-          <div className="label">LSTM Alert Generation</div>
-          <div className="section-title" style={{ marginTop: '4px', marginBottom: '16px' }}>Weekly Anomaly Triggers</div>
-          <div style={{ width: '100%', height: 160 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={barData} margin={{ top: 0, right: 0, left: -25, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#666' }} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#666' }} />
-                <Tooltip cursor={{ fill: 'rgba(0,0,0,0.02)' }} contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
-                <Bar dataKey="alerts" fill="#ef4444" radius={[4, 4, 0, 0]} maxBarSize={30} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
+        {!data && <article className="glass card"><div className="subtext">{error || 'Loading...'}</div></article>}
+        {data && (
+          <>
+            <div className="grid-2">
+              {kpis.map((k: any) => (
+                <article className="glass card" style={{ padding: 16 }} key={k.label}>
+                  <div className="mini-title">{k.label}</div>
+                  <div className="value" style={{ fontSize: 26 }}>{k.value}</div>
+                  <div className="tiny" style={{ marginTop: 4 }}>{k.note}</div>
+                </article>
+              ))}
+            </div>
+            <article className="glass card">
+              <div className="section-title">Alerts by type</div>
+              <Bars data={toBars(data.alerts.byType)} color="#ef4444" />
+            </article>
+            <article className="glass card">
+              <div className="section-title">Anomalies by type, last 7 days</div>
+              {data.behavior.anomalies.total > 0
+                ? <Bars data={toBars(data.behavior.anomalies.byType)} color="#f59e0b" />
+                : <div className="subtext" style={{ marginTop: 6 }}>None found.</div>}
+            </article>
+            <article className="glass card">
+              <div className="section-title">Alerts per day</div>
+              {data.history.length > 0
+                ? <Bars data={data.history.map((d: any) => ({ name: d.date.slice(5, 10), value: d.totalAlerts }))} color="#3b82f6" />
+                : <div className="subtext" style={{ marginTop: 6 }}>The first daily numbers are saved after midnight UTC.</div>}
+            </article>
+          </>
+        )}
       </div>
     </section>
   );

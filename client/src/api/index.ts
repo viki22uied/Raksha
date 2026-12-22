@@ -21,6 +21,7 @@ api.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401) {
       localStorage.removeItem('raksha_token');
+      window.dispatchEvent(new Event('raksha:logout'));
     }
     return Promise.reject(err);
   }
@@ -115,5 +116,16 @@ export const adminAPI = {
 export const healthAPI = {
   check: () => api.get('/health'),
 };
+
+export interface CurrentUser {
+  _id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  role: 'tourist' | 'responder' | 'admin';
+}
+
+export const errorText = (err: any): string =>
+  err?.response?.data?.message || 'Could not reach the server. Please try again.';
 
 export default api;

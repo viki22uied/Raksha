@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { sosAPI } from '../api';
+import { errorText, sosAPI } from '../api';
 import { PhoneIcon } from './Icons';
 
 interface SosScreenProps { isActive: boolean; }
@@ -8,28 +8,32 @@ const SosScreen: React.FC<SosScreenProps> = ({ isActive }) => {
   const [triggered, setTriggered] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const [error, setError] = useState('');
+
   const handleSOS = async () => {
     if (loading) return;
     setLoading(true);
+    setError('');
     try {
-      // Try to get current location
-      let lat = 15.3358, lng = 76.4606;
-      try {
-        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
-          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 5000 })
-        );
-        lat = pos.coords.latitude;
-        lng = pos.coords.longitude;
-      } catch { /* use default coords */ }
+      // Never send a made-up place. Help would go to the wrong spot.
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 })
+      ).catch(() => null);
+      if (!pos) {
+        setError('SOS not sent: your location is off. Turn it on and try again, or call 112 now.');
+        return;
+      }
 
-      await sosAPI.trigger({ lat, lng, message: 'Emergency SOS triggered from app', battery: 35 });
+      await sosAPI.trigger({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        message: 'Emergency SOS triggered from app',
+      });
       setTriggered(true);
       setTimeout(() => setTriggered(false), 5000);
     } catch (err) {
-      console.error('SOS trigger failed:', err);
-      // Still show triggered state for demo
-      setTriggered(true);
-      setTimeout(() => setTriggered(false), 5000);
+      setError(`SOS not sent: ${errorText(err)} Call 112 now.`);
     } finally {
       setLoading(false);
     }
@@ -65,19 +69,20 @@ const SosScreen: React.FC<SosScreenProps> = ({ isActive }) => {
               </div>
             </div>
           </button>
-          <div className="section-title">Full emergency packet</div>
+          {error && <div role="alert" style={{ color: 'var(--danger)', fontWeight: 700, marginBottom: 12 }}>{error}</div>}
+          <div className="section-title">What gets sent</div>
           <div className="subtext" style={{ marginTop: 6 }}>
-            Location, latest trajectory, DID, insurance, contacts, and nearest responder are shared instantly.
+            Your location and a message. Responders can also open your emergency packet: contacts, medical notes and verified ID.
           </div>
         </article>
 
         <article className="glass card">
           <div className="section-title">Response workflow</div>
           <div className="grid-2" style={{ marginTop: 12 }}>
-            <div className="list-item"><strong>50 GPS points</strong><div className="tiny" style={{ marginTop: 4 }}>LSTM-ready sequence</div></div>
-            <div className="list-item"><strong>Geo-fence state</strong><div className="tiny" style={{ marginTop: 4 }}>Inside / outside boundary</div></div>
-            <div className="list-item"><strong>DID packet</strong><div className="tiny" style={{ marginTop: 4 }}>Ethereum + IPFS</div></div>
-            <div className="list-item"><strong>Dispatch</strong><div className="tiny" style={{ marginTop: 4 }}>Under 2 seconds</div></div>
+            <div className="list-item"><strong>1. Alert</strong><div className="tiny" style={{ marginTop: 4 }}>Admins see it at once</div></div>
+            <div className="list-item"><strong>2. Responder</strong><div className="tiny" style={{ marginTop: 4 }}>The least busy one is assigned</div></div>
+            <div className="list-item"><strong>3. ETA</strong><div className="tiny" style={{ marginTop: 4 }}>You see when help will arrive</div></div>
+            <div className="list-item"><strong>4. Resolved</strong><div className="tiny" style={{ marginTop: 4 }}>Closed when you are safe</div></div>
           </div>
         </article>
       </div>

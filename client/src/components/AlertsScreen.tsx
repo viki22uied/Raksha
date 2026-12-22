@@ -1,80 +1,91 @@
 import React, { useEffect, useState } from 'react';
-import { alertAPI } from '../api';
+import { alertAPI, errorText } from '../api';
 import socketService from '../api/socket';
 
 interface AlertScreenProps { isActive: boolean; }
 
 interface AlertItem {
-  label: string;
-  labelColor: string;
-  title: string;
-  description: string;
+  _id: string;
+  type: string;
+  severity: string;
+  status: string;
+  cause: string;
+  description?: string;
+  responderEta?: number;
 }
 
-const fallbackAlerts: AlertItem[] = [
-  { label: 'HIGH PRIORITY', labelColor: 'var(--danger)', title: 'Matanga Hill route deviation', description: 'T-1138 moved 146 meters off route. Nearby responder R-04 auto-suggested.' },
-  { label: 'STATIONARY ANOMALY', labelColor: 'var(--warn)', title: 'Elephant Stables inactivity cluster', description: 'T-1098 inactive for 18 minutes with low battery and heat exposure risk.' },
-  { label: 'BOUNDARY PRESSURE', labelColor: 'var(--blue)', title: 'Riverside edge geo-fence load', description: '11 near-boundary warnings in the last hour. Predictive alerting active.' },
-  { label: 'RESOLVED', labelColor: 'var(--success)', title: 'Medical assist completed', description: 'Tourist rerouted to lower-risk corridor after verification and hydration support.' },
+const chips = [
+  { label: 'All alerts', type: '' },
+  { label: 'Anomalies', type: 'anomaly' },
+  { label: 'Geo-fence', type: 'geofence_breach' },
+  { label: 'SOS', type: 'sos' },
 ];
 
+const info: Record<string, { label: string; color: string }> = {
+  sos: { label: 'SOS', color: 'var(--danger)' },
+  anomaly: { label: 'ANOMALY', color: 'var(--warn)' },
+  geofence_breach: { label: 'GEO-FENCE', color: 'var(--blue)' },
+};
+
+const labelOf = (a: AlertItem) => {
+  if (a.status === 'resolved') return { label: 'RESOLVED', color: 'var(--success)' };
+  const { label, color } = info[a.type] || { label: a.type.toUpperCase(), color: 'var(--muted)' };
+  return { label: `${label} · ${a.severity} · ${a.status}`.toUpperCase(), color };
+};
+
+const EVENTS = ['alert:created', 'alert:updated', 'responder:eta', 'responder:assigned'];
+
 const AlertsScreen: React.FC<AlertScreenProps> = ({ isActive }) => {
-  const [chipFilter, setChipFilter] = useState('all');
-  const [alerts, setAlerts] = useState<AlertItem[]>(fallbackAlerts);
-  const [alertCount, setAlertCount] = useState(7);
+  const [type, setType] = useState('');
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [message, setMessage] = useState('Loading...');
 
   useEffect(() => {
-    alertAPI.getAll({ limit: 10 }).then((r) => {
-      const apiAlerts = r.data?.data;
-      if (apiAlerts && apiAlerts.length > 0) {
-        const mapped = apiAlerts.map((a: any) => {
-          const labelMap: Record<string, { label: string; color: string }> = {
-            sos: { label: 'HIGH PRIORITY', color: 'var(--danger)' },
-            anomaly: { label: 'ANOMALY DETECTED', color: 'var(--warn)' },
-            geofence_breach: { label: 'BOUNDARY PRESSURE', color: 'var(--blue)' },
-            manual: { label: 'MANUAL', color: 'var(--muted)' },
-          };
-          const info = labelMap[a.type] || { label: a.type?.toUpperCase(), color: 'var(--muted)' };
-          if (a.status === 'resolved') { info.label = 'RESOLVED'; info.color = 'var(--success)'; }
-          return { label: info.label, labelColor: info.color, title: a.cause, description: a.description || a.cause };
-        });
-        setAlerts(mapped);
-        setAlertCount(apiAlerts.length);
-      }
-    }).catch(() => {});
-
-    socketService.on('alert:created', () => setAlertCount((c) => c + 1));
-    return () => { socketService.off('alert:created'); };
-  }, []);
-
-  const chips = ['All alerts', 'Anomalies', 'Geo-fence', 'SOS'];
+    let cancelled = false;
+    const load = () => {
+      alertAPI.getAll({ limit: 20, ...(type && { type }) }).then((r) => {
+        if (cancelled) return;
+        setAlerts(r.data.data);
+        setTotal(r.data.meta.total);
+        setMessage('No alerts.');
+      }).catch((err) => { if (!cancelled) setMessage(errorText(err)); });
+    };
+    load();
+    EVENTS.forEach((e) => socketService.on(e, load));
+    return () => { cancelled = true; EVENTS.forEach((e) => socketService.off(e, load)); };
+  }, [type]);
 
   return (
     <section className={`screen ${isActive ? 'active' : ''}`}>
       <header className="header">
         <div className="header-inner glass">
           <div style={{ flex: 1 }}>
-            <div className="eyebrow">AI + geofence events</div>
+            <div className="eyebrow">SOS, anomaly and geofence events</div>
             <div className="title">Alerts</div>
           </div>
-          <button className="icon-btn dark">{alertCount}</button>
+          <button className="icon-btn dark">{total}</button>
         </div>
       </header>
 
       <div className="chips" style={{ marginBottom: 12 }}>
         {chips.map((c) => (
-          <button key={c} className={`chip ${chipFilter === c ? 'active' : ''}`} onClick={() => setChipFilter(c)}>
-            {c}
+          <button key={c.label} className={`chip ${type === c.type ? 'active' : ''}`} onClick={() => setType(c.type)}>
+            {c.label}
           </button>
         ))}
       </div>
 
       <div className="stack">
-        {alerts.map((alert, i) => (
-          <article className="glass card" key={i}>
-            <div className="label" style={{ color: alert.labelColor }}>{alert.label}</div>
-            <div className="section-title" style={{ marginTop: 8 }}>{alert.title}</div>
-            <div className="subtext" style={{ marginTop: 6 }}>{alert.description}</div>
+        {alerts.length === 0 && <article className="glass card"><div className="subtext">{message}</div></article>}
+        {alerts.map((alert) => (
+          <article className="glass card" key={alert._id}>
+            <div className="label" style={{ color: labelOf(alert).color }}>{labelOf(alert).label}</div>
+            <div className="section-title" style={{ marginTop: 8 }}>{alert.cause}</div>
+            <div className="subtext" style={{ marginTop: 6 }}>
+              {alert.description}
+              {alert.responderEta !== undefined && alert.status !== 'resolved' && ` · Responder arrives in ${alert.responderEta} min`}
+            </div>
           </article>
         ))}
       </div>

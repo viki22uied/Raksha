@@ -7,6 +7,8 @@ import AnalyticsScreen from './components/AnalyticsScreen';
 import { MapIcon, AlertIcon, UserIcon, PhoneIcon } from './components/Icons';
 import socketService from './api/socket';
 import AuthScreen from './components/AuthScreen';
+import { authAPI, type CurrentUser } from './api';
+import { useTracking } from './useTracking';
 import './index.css';
 
 type Screen = 'map' | 'alerts' | 'analytics' | 'identity' | 'sos';
@@ -17,14 +19,32 @@ const ChartIcon = ({ size = 24 }) => (
 
 const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(!!localStorage.getItem('raksha_token'));
+  const [user, setUser] = useState<CurrentUser | null>(null);
   const [activeScreen, setActiveScreen] = useState<Screen>('map');
 
+  const tracking = useTracking(user?.role === 'tourist');
+
   useEffect(() => {
-    if (isAuthenticated) {
-      socketService.connect();
-      socketService.joinAdmin();
-    }
-    return () => { socketService.disconnect(); };
+    const logout = () => { setIsAuthenticated(false); setUser(null); };
+    window.addEventListener('raksha:logout', logout);
+    return () => window.removeEventListener('raksha:logout', logout);
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const load = () => {
+      authAPI.getMe().then((r) => {
+        if (cancelled) return;
+        socketService.connect();
+        setUser(r.data.data.user);
+      }).catch((err) => {
+        if (!cancelled && err.response?.status !== 401) retry = setTimeout(load, 5000);
+      });
+    };
+    load();
+    return () => { cancelled = true; clearTimeout(retry); socketService.disconnect(); };
   }, [isAuthenticated]);
 
   const handleScreenChange = (screen: Screen) => {
@@ -40,6 +60,8 @@ const App: React.FC = () => {
     { screen: 'sos', icon: PhoneIcon, label: 'SOS' },
   ];
 
+  const isStaff = user?.role !== 'tourist';
+
   if (!isAuthenticated) {
     return (
       <main className="app">
@@ -48,16 +70,20 @@ const App: React.FC = () => {
     );
   }
 
+  if (!user) {
+    return <main className="app"><p className="subtext" style={{ padding: 24 }}>Connecting...</p></main>;
+  }
+
   return (
     <main className="app">
-      <MapScreen isActive={activeScreen === 'map'} />
+      <MapScreen isActive={activeScreen === 'map'} user={user} tracking={tracking} />
       <AlertsScreen isActive={activeScreen === 'alerts'} />
-      <AnalyticsScreen isActive={activeScreen === 'analytics'} />
-      <IdentityScreen isActive={activeScreen === 'identity'} />
-      <SosScreen isActive={activeScreen === 'sos'} />
+      {isStaff && <AnalyticsScreen isActive={activeScreen === 'analytics'} />}
+      <IdentityScreen isActive={activeScreen === 'identity'} user={user} />
+      {!isStaff && <SosScreen isActive={activeScreen === 'sos'} />}
 
       <nav className="fab-nav glass">
-        {navItems.map(({ screen, icon: Icon, label }) => (
+        {navItems.filter(({ screen }) => screen !== (isStaff ? 'sos' : 'analytics')).map(({ screen, icon: Icon, label }) => (
           <button
             key={screen}
             className={activeScreen === screen ? 'active' : ''}

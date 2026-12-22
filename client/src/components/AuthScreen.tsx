@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { authAPI } from '../api';
+import { authAPI, errorText } from '../api';
 
 interface AuthScreenProps {
   onLoginSuccess: () => void;
@@ -26,18 +26,14 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           onLoginSuccess();
         }
       } else {
-        const res = await authAPI.register({ email, password, name, role: 'tourist' });
+        const res = await authAPI.register({ email, password, name });
         if (res.data?.data?.token) {
           localStorage.setItem('raksha_token', res.data.data.token);
           onLoginSuccess();
         }
       }
     } catch (err: any) {
-      // Ignore API errors for the mockup experience if backend isn't running
-      console.warn('Auth Error:', err);
-      // Mock logic to let the user proceed anyway for frontend demonstration
-      localStorage.setItem('raksha_token', 'mock_dev_token');
-      onLoginSuccess();
+      setError(errorText(err));
     } finally {
       setLoading(false);
     }

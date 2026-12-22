@@ -178,7 +178,7 @@ body {
 .fab-nav {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px;
   width: calc(100% - 24px); max-width: 406px;
-  border-radius: 999px; padding: 8px; display: grid; grid-template-columns: repeat(5,1fr); gap: 8px; z-index: 120;
+  border-radius: 999px; padding: 8px; display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; z-index: 120;
 }
 .fab-nav button {
   height: 52px; border: none; border-radius: 999px;
