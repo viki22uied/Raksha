@@ -1,6 +1,10 @@
 # RakshaSetu — Smart Tourist Safety Monitoring & Incident Response System
 
-Production-ready backend for a tourist safety platform providing real-time monitoring, AI anomaly detection, geofencing, SOS emergency response, and secure identity storage via IPFS/Ethereum.
+[![CI](https://github.com/viki22uied/Raksha/actions/workflows/ci.yml/badge.svg)](https://github.com/viki22uied/Raksha/actions/workflows/ci.yml)
+
+Backend for a tourist safety platform. It has live monitoring, anomaly detection, geofencing, SOS response, and identity storage with IPFS and Ethereum.
+
+> **Note:** anomaly detection in this repo uses rules on speed, acceleration and time gaps. The LSTM model is not included here. The code has a place to load one.
 
 ## Tech Stack
 
@@ -15,7 +19,7 @@ Production-ready backend for a tourist safety platform providing real-time monit
 | File Upload | Multer |
 | Blockchain | ethers.js (Ethereum) |
 | Storage | IPFS HTTP API |
-| Anomaly Detection | LSTM-compatible interface (heuristic fallback) |
+| Anomaly Detection | Rules (LSTM model not included) |
 | Logging | Pino |
 | Scheduling | node-cron |
 | Testing | Jest + Supertest |
@@ -173,7 +177,7 @@ Connect via Socket.IO to receive real-time updates:
 | `tourist:sos:triggered` | SOS emergency activated |
 | `alert:created` | New alert generated |
 | `alert:updated` | Alert status changed |
-| `anomaly:detected` | AI anomaly detected |
+| `anomaly:detected` | Anomaly detected |
 | `geofence:breach` | Geofence boundary crossed |
 | `analytics:updated` | Analytics data refreshed |
 | `responder:assigned` | Responder assigned to alert |
