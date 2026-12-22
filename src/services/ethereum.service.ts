@@ -1,4 +1,5 @@
-import { isWeb3Configured, getWeb3Config } from '../config/web3';
+import { Contract, JsonRpcProvider, Wallet, ZeroHash } from 'ethers';
+import { getWeb3Config, isWeb3Configured } from '../config/web3';
 import { logger } from '../utils/logger';
 
 export interface AnchorResult {
@@ -6,49 +7,46 @@ export interface AnchorResult {
   blockNumber: number;
 }
 
+const ABI = [
+  'function anchorIdentity(string did, bytes32 hash)',
+  'function getAnchor(string did) view returns (bytes32)',
+];
+
 class EthereumService {
-  async anchorHash(contentHash: string, did: string): Promise<AnchorResult> {
-    if (!isWeb3Configured()) {
-      return this.stubbedAnchor(contentHash, did);
-    }
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private async withContract<T>(use: (contract: Contract) => Promise<T>): Promise<T> {
+    const { rpcUrl, privateKey, contractAddress } = getWeb3Config();
+    const provider = new JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
     try {
-      const config = getWeb3Config();
-      const { ethers } = await import('ethers');
-      const provider = new ethers.JsonRpcProvider(config.rpcUrl);
-      const wallet = new ethers.Wallet(config.privateKey, provider);
-      const abi = ['function anchorIdentity(string did, bytes32 hash) public returns (bool)'];
-      const contract = new ethers.Contract(config.contractAddress, abi, wallet);
-      const hashBytes = ethers.id(contentHash);
-      const tx = await contract.anchorIdentity(did, hashBytes);
-      const receipt = await tx.wait();
-      logger.info(`Identity anchored on Ethereum: ${receipt.hash}`);
-      return { txHash: receipt.hash, blockNumber: receipt.blockNumber };
-    } catch (error) {
-      logger.error(error, 'Ethereum anchoring failed');
-      return this.stubbedAnchor(contentHash, did);
+      return await use(new Contract(contractAddress, ABI, new Wallet(privateKey, provider)));
+    } finally {
+      provider.destroy();
     }
   }
 
+  /** Save a SHA-256 hash on chain. Returns null when Ethereum is not set up. */
+  async anchorHash(contentHash: string, did: string): Promise<AnchorResult | null> {
+    if (!isWeb3Configured()) return null;
+
+    // One at a time, so two uploads never use the same wallet nonce.
+    const run = this.queue.then(() =>
+      this.withContract(async (contract) => {
+        const tx = await contract.anchorIdentity(did, `0x${contentHash}`);
+        const receipt = await tx.wait(1, 90000);
+        logger.info(`Identity anchored on Ethereum: ${receipt.hash}`);
+        return { txHash: receipt.hash as string, blockNumber: receipt.blockNumber as number };
+      })
+    );
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Read the saved hash, or null when there is none. */
   async readAnchor(did: string): Promise<string | null> {
     if (!isWeb3Configured()) return null;
-    try {
-      const config = getWeb3Config();
-      const { ethers } = await import('ethers');
-      const provider = new ethers.JsonRpcProvider(config.rpcUrl);
-      const abi = ['function getAnchor(string did) public view returns (bytes32)'];
-      const contract = new ethers.Contract(config.contractAddress, abi, provider);
-      return await contract.getAnchor(did);
-    } catch (error) {
-      logger.error(error, 'Ethereum read failed');
-      return null;
-    }
-  }
-
-  private stubbedAnchor(contentHash: string, did: string): AnchorResult {
-    const crypto = require('crypto');
-    const txHash = `0x${crypto.createHash('sha256').update(contentHash + did + Date.now()).digest('hex')}`;
-    logger.info(`Stubbed Ethereum anchor: ${txHash}`);
-    return { txHash, blockNumber: Math.floor(Math.random() * 1000000) + 1 };
+    const hash: string = await this.withContract((contract) => contract.getAnchor(did));
+    return hash === ZeroHash ? null : hash.slice(2);
   }
 }
 
