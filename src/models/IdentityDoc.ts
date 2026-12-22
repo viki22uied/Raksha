@@ -9,8 +9,10 @@ export interface IIdentityDoc extends Document {
   originalFilename: string;
   mimeType: string;
   fileSize: number;
+  ipfsStatus: 'done' | 'failed' | 'not_configured';
   ipfsCid?: string;
   ipfsUrl?: string;
+  anchorStatus: 'done' | 'failed' | 'not_configured';
   ethereumTxHash?: string;
   ethereumBlockNumber?: number;
   contentHash: string;
@@ -36,7 +38,6 @@ const IdentityDocSchema = new Schema<IIdentityDoc>(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     documentType: {
       type: String,
@@ -55,8 +56,18 @@ const IdentityDocSchema = new Schema<IIdentityDoc>(
       type: Number,
       required: true,
     },
+    ipfsStatus: {
+      type: String,
+      enum: ['done', 'failed', 'not_configured'],
+      default: 'not_configured',
+    },
     ipfsCid: String,
     ipfsUrl: String,
+    anchorStatus: {
+      type: String,
+      enum: ['done', 'failed', 'not_configured'],
+      default: 'not_configured',
+    },
     ethereumTxHash: String,
     ethereumBlockNumber: Number,
     contentHash: {

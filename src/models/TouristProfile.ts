@@ -10,6 +10,8 @@ export interface IEmergencyContact {
 export interface ITouristProfile extends Document {
   _id: Types.ObjectId;
   userId: Types.ObjectId;
+  did?: string;
+  currentZoneId?: Types.ObjectId | null;
   nationality: string;
   passportNumber?: string;
   dateOfBirth?: Date;
@@ -54,7 +56,15 @@ const TouristProfileSchema = new Schema<ITouristProfile>(
       ref: 'User',
       required: true,
       unique: true,
-      index: true,
+    },
+    did: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
+    currentZoneId: {
+      type: Schema.Types.ObjectId,
+      ref: 'GeoFence',
     },
     nationality: {
       type: String,

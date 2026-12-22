@@ -1,22 +1,14 @@
 import { env } from './env';
-import { logger } from '../utils/logger';
 
 export interface IPFSConfig {
   apiUrl: string;
   apiKey: string;
 }
 
-export const getIPFSConfig = (): IPFSConfig => {
-  return {
-    apiUrl: env.IPFS_API_URL,
-    apiKey: env.IPFS_API_KEY,
-  };
-};
+export const getIPFSConfig = (): IPFSConfig => ({
+  apiUrl: env.IPFS_API_URL.replace(/\/+$/, ''),
+  apiKey: env.IPFS_API_KEY,
+});
 
-export const isIPFSConfigured = (): boolean => {
-  const configured = !!env.IPFS_API_URL;
-  if (!configured) {
-    logger.warn('IPFS is not configured — document storage will be limited');
-  }
-  return configured;
-};
+/** Files are encrypted before upload, so the key is needed too. */
+export const isIPFSConfigured = (): boolean => !!(env.IPFS_API_URL && env.DOCUMENT_ENCRYPTION_KEY);
